@@ -1,5 +1,5 @@
-// List roles + THE gift visibility rule. Everything that reads or aggregates gifts goes through
-// giftVisibleSql() so the privacy rule lives in exactly one place.
+// List roles + THE gift privacy rules. Everything that reads or aggregates gifts goes through
+// giftSql() / giftSqlFor() so the privacy rules live in exactly one place.
 
 import type { Request } from "express";
 import { getAuth } from "./auth.ts";
@@ -21,14 +21,45 @@ export interface ListCtx {
 }
 
 /**
- * SQL boolean expression: is gift row `giftAlias` visible to a caller whose linked person is
- * `myPersonExpr` (an SQL expression: a literal from personIdSql(), or a column like m.person_id)?
+ * The gift privacy rules as SQL fragments, for gift row `g` (an alias) and a caller whose linked person is
+ * `me` (an SQL expression: a literal from personIdSql(), or a column like m.person_id). `IS` is used so a
+ * caller with no linked person (NULL) is nobody's recipient and sees everything.
  *
- * visible  <=>  NOT (hidden_from_recipient = 1 AND gift.person_id = myPersonId)
- * `IS` is used so a caller with no linked person (NULL) can see everything.
+ *   forMe     = hidden_from_recipient = 1 AND person_id IS me          (the caller is the gift's recipient)
+ *   visible   = NOT (forMe AND show_as_secret = 0)                      (hidden mode: invisible to the recipient)
+ *   secret    = forMe AND show_as_secret = 1                            (the recipient sees a redacted "Secret gift")
+ *   hidesCost = secret AND secret_hides_cost = 1                        (...and its price is hidden from them)
+ *
+ * Contributions of a gift to the caller's totals (only meaningful for visible gifts):
+ *   count = quantity; money = cost_cents * quantity (NULL when the cost is unknown, 0 when hidesCost);
+ *   tbd = 1 when the cost is unknown, except 0 when hidesCost. Aggregates must add the `visible` condition
+ *   themselves (in the WHERE / JOIN) so every total is computed with the same rule.
  */
-export function giftVisibleSql(giftAlias: string, myPersonExpr: string): string {
-  return `NOT (${giftAlias}.hidden_from_recipient = 1 AND ${giftAlias}.person_id IS ${myPersonExpr})`;
+export interface GiftSql {
+  visible: string;
+  secret: string;
+  hidesCost: string;
+  /** visible and not redacted: gifts the caller sees exactly as stored */
+  plain: string;
+  count: string;
+  money: string;
+  tbd: string;
+}
+
+export function giftSql(giftAlias: string, me: string): GiftSql {
+  const g = giftAlias;
+  const forMe = `(${g}.hidden_from_recipient = 1 AND ${g}.person_id IS ${me})`;
+  const secret = `(${forMe} AND ${g}.show_as_secret = 1)`;
+  const hidesCost = `(${secret} AND ${g}.secret_hides_cost = 1)`;
+  return {
+    visible: `NOT (${forMe} AND ${g}.show_as_secret = 0)`,
+    secret,
+    hidesCost,
+    plain: `NOT ${forMe}`,
+    count: `${g}.quantity`,
+    money: `CASE WHEN ${hidesCost} THEN 0 ELSE ${g}.cost_cents * ${g}.quantity END`,
+    tbd: `CASE WHEN ${g}.id IS NOT NULL AND ${g}.cost_cents IS NULL AND NOT ${hidesCost} THEN 1 ELSE 0 END`,
+  };
 }
 
 /** Safe SQL literal for a person id (always an integer from our own DB, or NULL). */
@@ -36,9 +67,14 @@ export function personIdSql(personId: number | null): string {
   return personId === null ? "NULL" : String(Math.trunc(personId));
 }
 
+/** Privacy fragments for the calling member of a list. */
+export function giftSqlFor(ctx: ListCtx, giftAlias = "g"): GiftSql {
+  return giftSql(giftAlias, personIdSql(ctx.personId));
+}
+
 /** Visibility fragment for the calling member of a list. */
 export function visibleTo(ctx: ListCtx, giftAlias = "g"): string {
-  return giftVisibleSql(giftAlias, personIdSql(ctx.personId));
+  return giftSqlFor(ctx, giftAlias).visible;
 }
 
 export function parseId(v: unknown): number | null {

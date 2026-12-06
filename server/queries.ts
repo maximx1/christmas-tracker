@@ -1,6 +1,6 @@
 // Shared read queries. Every gift read/aggregate here goes through the visibility helpers in access.ts.
 
-import { giftVisibleSql, visibleTo } from "./access.ts";
+import { giftSql, giftSqlFor } from "./access.ts";
 import type { ListCtx, Role } from "./access.ts";
 import { all, get } from "./db.ts";
 import { centsToDollars } from "./util.ts";
@@ -33,16 +33,17 @@ interface PersonRow {
 
 /** People of the list with totals over the gifts visible to the caller. */
 export function peopleWithTotals(ctx: ListCtx, onlyPersonId?: number): PersonOut[] {
+  const sql = giftSqlFor(ctx);
   const rows = all<PersonRow>(
     `SELECT p.id, p.name, p.notes, p.sort_order,
             u.id AS uid, u.display_name AS udn,
-            COALESCE(SUM(g.quantity), 0)   AS count,
-            COALESCE(SUM(g.cost_cents), 0) AS total_cents,
-            COUNT(g.id) - COUNT(g.cost_cents) AS tbd
+            COALESCE(SUM(${sql.count}), 0) AS count,
+            COALESCE(SUM(${sql.money}), 0) AS total_cents,
+            COALESCE(SUM(${sql.tbd}), 0)   AS tbd
        FROM people p
        LEFT JOIN list_members m ON m.list_id = p.list_id AND m.person_id = p.id
        LEFT JOIN users u ON u.id = m.user_id
-       LEFT JOIN gifts g ON g.person_id = p.id AND ${visibleTo(ctx, "g")}
+       LEFT JOIN gifts g ON g.person_id = p.id AND ${sql.visible}
       WHERE p.list_id = ? ${onlyPersonId === undefined ? "" : "AND p.id = ?"}
       GROUP BY p.id
       ORDER BY p.sort_order, p.name`,
@@ -97,13 +98,13 @@ interface SummaryRow {
 
 /** The caller's lists with totals. Visibility is evaluated against the caller's own person_id on each list (m.person_id). */
 export function listSummaries(userId: number, onlyListId?: number | null): ListSummary[] {
-  const vis = giftVisibleSql("g", "m.person_id");
+  const sql = giftSql("g", "m.person_id");
   const rows = all<SummaryRow>(
     `SELECT l.id, l.name, l.year, m.role, m.person_id AS my_person_id,
             (SELECT COUNT(*) FROM people p WHERE p.list_id = l.id) AS people,
-            (SELECT COALESCE(SUM(g.quantity), 0)   FROM gifts g WHERE g.list_id = l.id AND ${vis}) AS count,
-            (SELECT COALESCE(SUM(g.cost_cents), 0) FROM gifts g WHERE g.list_id = l.id AND ${vis}) AS total_cents,
-            (SELECT COUNT(*) FROM gifts g WHERE g.list_id = l.id AND g.cost_cents IS NULL AND ${vis}) AS tbd
+            (SELECT COALESCE(SUM(${sql.count}), 0) FROM gifts g WHERE g.list_id = l.id AND ${sql.visible}) AS count,
+            (SELECT COALESCE(SUM(${sql.money}), 0) FROM gifts g WHERE g.list_id = l.id AND ${sql.visible}) AS total_cents,
+            (SELECT COALESCE(SUM(${sql.tbd}), 0)   FROM gifts g WHERE g.list_id = l.id AND ${sql.visible}) AS tbd
        FROM lists l
        JOIN list_members m ON m.list_id = l.id AND m.user_id = ?
       ${onlyListId == null ? "" : "WHERE l.id = ?"}
@@ -127,12 +128,21 @@ export interface GiftOut {
   person_id: number;
   person_name: string;
   description: string;
+  /** cost of ONE item in dollars, or null (unknown / hidden) */
   cost: number | null;
+  /** cost * quantity in dollars, or null (unknown / hidden) */
+  line_total: number | null;
   quantity: number;
   status: string;
   giver: string;
   notes: string;
   hidden_from_recipient: boolean;
+  show_as_secret: boolean;
+  secret_hides_cost: boolean;
+  /** true when the caller is the recipient and sees a redacted "Secret gift" */
+  secret: boolean;
+  /** true when the cost was withheld from the caller (secret gift with its price hidden) */
+  cost_hidden: boolean;
   created_by: { id: number; display_name: string } | null;
   created_at: string;
   updated_at: string;
@@ -149,50 +159,72 @@ interface GiftRow {
   giver: string;
   notes: string;
   hidden_from_recipient: number;
+  show_as_secret: number;
+  secret_hides_cost: number;
+  secret_to_me: number;
   created_by: number | null;
   creator_name: string | null;
   created_at: string;
   updated_at: string;
 }
 
+/** Builds the API object. Redaction for the recipient happens HERE, on the server. */
 function giftFromRow(r: GiftRow): GiftOut {
+  const secret = r.secret_to_me === 1;
+  const costHidden = secret && r.secret_hides_cost === 1;
+  const cost = costHidden ? null : centsToDollars(r.cost_cents);
+  const lineTotal = costHidden || r.cost_cents === null ? null : (r.cost_cents * r.quantity) / 100;
   return {
     id: r.id,
     person_id: r.person_id,
     person_name: r.person_name,
-    description: r.description,
-    cost: centsToDollars(r.cost_cents),
+    description: secret ? "Secret gift" : r.description,
+    cost,
+    line_total: lineTotal,
     quantity: r.quantity,
     status: r.status,
-    giver: r.giver,
-    notes: r.notes,
+    giver: secret ? "" : r.giver,
+    notes: secret ? "" : r.notes,
     hidden_from_recipient: r.hidden_from_recipient === 1,
-    created_by: r.created_by === null ? null : { id: r.created_by, display_name: r.creator_name ?? "" },
+    show_as_secret: r.show_as_secret === 1,
+    secret_hides_cost: r.secret_hides_cost === 1,
+    secret,
+    cost_hidden: costHidden,
+    created_by: secret || r.created_by === null ? null : { id: r.created_by, display_name: r.creator_name ?? "" },
     created_at: r.created_at,
     updated_at: r.updated_at,
   };
 }
 
-const GIFT_SELECT = `SELECT g.id, g.person_id, p.name AS person_name, g.description, g.cost_cents, g.quantity,
-       g.status, g.giver, g.notes, g.hidden_from_recipient, g.created_by, u.display_name AS creator_name,
-       g.created_at, g.updated_at
+function giftSelect(ctx: ListCtx): string {
+  return `SELECT g.id, g.person_id, p.name AS person_name, g.description, g.cost_cents, g.quantity,
+       g.status, g.giver, g.notes, g.hidden_from_recipient, g.show_as_secret, g.secret_hides_cost,
+       CASE WHEN ${giftSqlFor(ctx).secret} THEN 1 ELSE 0 END AS secret_to_me,
+       g.created_by, u.display_name AS creator_name, g.created_at, g.updated_at
   FROM gifts g
   JOIN people p ON p.id = g.person_id
   LEFT JOIN users u ON u.id = g.created_by`;
+}
 
-/** Gifts visible to the caller, newest first. */
+/** Gifts visible to the caller (redacted where they are the recipient of a secret gift), newest first. */
 export function listGifts(ctx: ListCtx, personId?: number): GiftOut[] {
   const rows = all<GiftRow>(
-    `${GIFT_SELECT}
-      WHERE g.list_id = ? AND ${visibleTo(ctx, "g")} ${personId === undefined ? "" : "AND g.person_id = ?"}
+    `${giftSelect(ctx)}
+      WHERE g.list_id = ? AND ${giftSqlFor(ctx).visible} ${personId === undefined ? "" : "AND g.person_id = ?"}
       ORDER BY g.created_at DESC, g.id DESC`,
     ...(personId === undefined ? [ctx.listId] : [ctx.listId, personId]),
   );
   return rows.map(giftFromRow);
 }
 
-/** One gift by id, or undefined when it doesn't exist OR the caller may not see it. */
+/** One gift by id (redacted for the recipient of a secret gift), or undefined when it doesn't exist OR the caller may not see it. */
 export function getVisibleGift(ctx: ListCtx, giftId: number): GiftOut | undefined {
-  const row = get<GiftRow>(`${GIFT_SELECT} WHERE g.id = ? AND g.list_id = ? AND ${visibleTo(ctx, "g")}`, giftId, ctx.listId);
+  const row = get<GiftRow>(`${giftSelect(ctx)} WHERE g.id = ? AND g.list_id = ? AND ${giftSqlFor(ctx).visible}`, giftId, ctx.listId);
   return row ? giftFromRow(row) : undefined;
+}
+
+/** Like getVisibleGift, but also undefined for a secret gift the caller is the recipient of: they may not modify those. */
+export function getEditableGift(ctx: ListCtx, giftId: number): GiftOut | undefined {
+  const gift = getVisibleGift(ctx, giftId);
+  return gift && !gift.secret ? gift : undefined;
 }

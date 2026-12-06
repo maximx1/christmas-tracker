@@ -89,6 +89,8 @@ export interface GiftFields {
   giver?: string;
   notes?: string;
   hidden_from_recipient?: boolean;
+  show_as_secret?: boolean;
+  secret_hides_cost?: boolean;
 }
 
 /** Validates the writable gift fields that are present in `src`. */
@@ -122,13 +124,20 @@ export function parseGiftFields(
       if (s !== undefined) out[key] = s;
     }
   }
-  if (has(src, "hidden_from_recipient")) {
-    const h = src.hidden_from_recipient;
-    if (typeof h === "boolean") out.hidden_from_recipient = h;
-    else if (h === 0 || h === 1) out.hidden_from_recipient = h === 1;
-    else errors.push({ field: "hidden_from_recipient", message: "hidden_from_recipient must be true or false" });
+  for (const key of ["hidden_from_recipient", "show_as_secret", "secret_hides_cost"] as const) {
+    if (has(src, key)) {
+      const b = src[key];
+      if (typeof b === "boolean") out[key] = b;
+      else if (b === 0 || b === 1) out[key] = b === 1;
+      else errors.push({ field: key, message: `${key} must be true or false` });
+    }
   }
   return out;
+}
+
+/** Hiding modes only apply while the gift is hidden from its recipient; otherwise store the defaults. */
+export function normalizeSecrecy(hidden: boolean, showAsSecret: boolean, secretHidesCost: boolean): { hidden: boolean; showAsSecret: boolean; secretHidesCost: boolean } {
+  return hidden ? { hidden, showAsSecret, secretHidesCost } : { hidden, showAsSecret: false, secretHidesCost: true };
 }
 
 export function centsToDollars(cents: number | null): number | null {

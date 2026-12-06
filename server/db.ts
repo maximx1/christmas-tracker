@@ -88,6 +88,11 @@ CREATE TABLE api_tokens (
   last_used_at TEXT
 );
 `,
+  // Three levels of secrecy for the recipient; existing rows keep the old "hidden" behaviour.
+  `
+ALTER TABLE gifts ADD COLUMN show_as_secret INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE gifts ADD COLUMN secret_hides_cost INTEGER NOT NULL DEFAULT 1;
+`,
 ];
 
 function migrate(): void {

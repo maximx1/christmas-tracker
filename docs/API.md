@@ -15,16 +15,28 @@ TOKEN=xmas_...                     # an API token (see below)
 - **List**: one gift-giving season, e.g. "Christmas 2026". Each list has members with a role: `owner` (everything, incl. members/rename/delete), `editor` (add/change people and gifts, import), `viewer` (read only).
 - **Person**: someone gifts are bought *for*. People are not accounts. A member's account can optionally be linked to one person on a list ("this account IS that person").
 - **Gift**: one line item: description, cost, quantity, status, giver, notes.
-- **Money** is in **dollars** as a JSON number (`12.5`). `null` means unknown / TBD. `cost` is the **total** for the line (not per unit); `quantity` is informational.
+- **Money** is in **dollars** as a JSON number (`12.5`). `null` means unknown / TBD. `cost` is the cost of **one item**; the line total is `cost * quantity` (returned as `line_total`). All totals sum `cost * quantity` over gifts with a known cost.
 - **Status**: `planned`, `bought` (default), `wrapped`, `given`.
 - Errors are `{"error": "message"}` with status 400, 401, 403, 404, 409, 415 or 429.
 
 ### Gift visibility rule (surprises!)
 
-Every gift has `hidden_from_recipient` (default `true`). If your account is linked to person P on a list, you
-**cannot see** gifts for P that are hidden. They are completely invisible to you: missing from gift lists, counts and totals,
-and `GET`/`PATCH`/`DELETE` on them return `404`. Everyone else on the list sees them. Gifts you create for your own
-linked person are always created with `hidden_from_recipient: false`. Non-members get `404` for anything on a list.
+Every gift has `hidden_from_recipient` (default `true`). If your account is linked to person P on a list (you are "the recipient"),
+the gift is kept from you in one of three ways, chosen by `show_as_secret` (default `false`) and `secret_hides_cost` (default `true`).
+Everyone who is not the recipient always sees everything.
+
+| mode | fields | what the recipient sees |
+|---|---|---|
+| hidden | `hidden_from_recipient: true`, `show_as_secret: false` | Nothing. The gift is invisible: missing from gift lists, counts and totals, and `GET`/`PATCH`/`DELETE` on it return `404`. |
+| secret, price hidden | `hidden_from_recipient: true`, `show_as_secret: true`, `secret_hides_cost: true` | A redacted gift. It adds its `quantity` to their count but nothing to their money total or no-price (`tbd_count`) count. |
+| secret, price shown | `hidden_from_recipient: true`, `show_as_secret: true`, `secret_hides_cost: false` | A redacted gift with its real price. It counts like a normal gift (count, total, and `tbd_count` if the cost is null). |
+| not hidden | `hidden_from_recipient: false` | A normal gift. |
+
+A secret gift is redacted on the server for the recipient: `description` is `"Secret gift"`, `giver` and `notes` are `""`,
+`created_by` is `null`, `secret` is `true`, and when its price is hidden `cost` and `line_total` are `null` with `cost_hidden: true`.
+`status` and `quantity` are kept. The recipient can `GET` it but `PATCH`/`DELETE` return `404`.
+If `hidden_from_recipient` is `false`, `show_as_secret` and `secret_hides_cost` are stored as `false` / `true`.
+Gifts you create for your own linked person are always created with `hidden_from_recipient: false`. Non-members get `404` for anything on a list.
 
 ## Authentication
 
@@ -113,8 +125,8 @@ curl -s "${H[@]}" -X DELETE $BASE_URL/api/v1/lists/1
  "totals":{"people":17,"count":23,"total":755.0,"tbd_count":2}}
 ```
 
-Totals only include gifts visible to you: `count` = sum of quantities, `total` = sum of known costs in dollars,
-`tbd_count` = number of gift lines with `cost: null`.
+Totals only include gifts visible to you (secret gifts follow the rules above): `count` = sum of quantities,
+`total` = sum of `cost * quantity` in dollars over gifts with a known cost, `tbd_count` = number of gift lines with `cost: null`.
 
 ### Members (owner only, except leaving)
 
@@ -144,8 +156,9 @@ Names are unique per list, case-insensitive (`409` on duplicates). People are or
 A gift looks like:
 
 ```json
-{"id":9,"person_id":3,"person_name":"Ava","description":"Lego kit","cost":15.0,"quantity":1,
- "status":"bought","giver":"","notes":"","hidden_from_recipient":true,
+{"id":9,"person_id":3,"person_name":"Ava","description":"Lego kit","cost":15.0,"line_total":30.0,"quantity":2,
+ "status":"bought","giver":"","notes":"","hidden_from_recipient":true,"show_as_secret":false,"secret_hides_cost":true,
+ "secret":false,"cost_hidden":false,
  "created_by":{"id":1,"display_name":"Alex"},"created_at":"...","updated_at":"..."}
 ```
 
@@ -163,8 +176,9 @@ curl -s "${H[@]}" -X DELETE $BASE_URL/api/v1/lists/1/gifts/9
 ```
 
 Writable fields: `person_id`/`person_name` (create only; `person_id` also on PATCH), `description` (required, max 200),
-`cost` (dollars or null, default null), `quantity` (integer >= 1, default 1), `status` (default `bought`),
-`giver` (free text, max 500, e.g. "Santa", "Grandma (handmade)"), `notes` (max 500), `hidden_from_recipient` (default `true`).
+`cost` (dollars **per item** or null, default null), `quantity` (integer >= 1, default 1), `status` (default `bought`),
+`giver` (free text, max 500, e.g. "Santa", "Grandma (handmade)"), `notes` (max 500), `hidden_from_recipient` (default `true`),
+`show_as_secret` (default `false`), `secret_hides_cost` (default `true`). `line_total`, `secret` and `cost_hidden` are read-only.
 
 ### Bulk import (editor+): for LLM bots and spreadsheets
 
@@ -192,7 +206,7 @@ curl -s "${H[@]}" -X POST $BASE_URL/api/v1/lists/1/import -d @import.json
   way and missing people are auto-created. Gift fields are the same as above (`description` required; `person` is the recipient's name).
 - **Duplicates are skipped**: a gift with the same person, description (case-insensitive, trimmed), `cost` (null equals null) and giver
   (case-insensitive) as an existing gift you can see, or as an earlier gift in the same batch, is reported in `gifts_skipped`
-  as `{"index": 2, "reason": "duplicate"}`. Re-running an import is therefore safe. Pass `"allow_duplicates": true` to disable this.
+  as `{"index": 2, "reason": "duplicate"}`. Re-running an import is therefore safe. (Edge case: gifts the importer cannot see unredacted, such as secret gifts for their own linked person, are never matched, so they are not reported as duplicates.) Pass `"allow_duplicates": true` to disable this.
 - **All or nothing**: if anything is invalid you get `400 {"error":"validation failed","errors":[{"section":"gifts","index":3,"field":"cost","message":"..."}]}`
   (`index` is the position in that section's array) and nothing is written. Fix and retry. A real run is a single transaction.
 - The response has the same shape for dry and real runs: `{dry_run, people_created, gifts_created, gifts_skipped}`.
@@ -202,5 +216,5 @@ curl -s "${H[@]}" -X POST $BASE_URL/api/v1/lists/1/import -d @import.json
 
 1. `GET /me`, then `GET /lists` to find the list id and your `role` (you need `editor` or `owner` to write).
 2. Prefer `/import` for more than a couple of gifts; use `dry_run` first.
-3. Costs are dollars as numbers (`15`, `12.5`), not strings with currency symbols. Unknown cost is `null`, not `0`.
+3. Costs are dollars **per item** as numbers (`15`, `12.5`), not strings with currency symbols. Unknown cost is `null`, not `0`.
 4. Remember the visibility rule: hidden gifts for the person your token's account represents will not appear for you.

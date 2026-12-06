@@ -1,9 +1,9 @@
 import { Router } from "express";
 import { paramId, requireList } from "../access.ts";
 import { get, nowIso, run, tx } from "../db.ts";
-import { getVisibleGift, listGifts } from "../queries.ts";
+import { getEditableGift, getVisibleGift, listGifts } from "../queries.ts";
 import { nextSortOrder } from "./people.ts";
-import { asObject, cleanString, has, HttpError, parseGiftFields, parseIntStrict, throwIfErrors } from "../util.ts";
+import { asObject, cleanString, has, HttpError, normalizeSecrecy, parseGiftFields, parseIntStrict, throwIfErrors } from "../util.ts";
 import type { FieldError } from "../util.ts";
 
 export const giftsRouter = Router();
@@ -47,10 +47,15 @@ giftsRouter.post("/lists/:id/gifts", (req, res) => {
         : run("INSERT INTO people (list_id, name, sort_order) VALUES (?, ?, ?)", ctx.listId, personName!, nextSortOrder(ctx.listId)).id;
     }
     // a gift for yourself must be visible to you
-    const hidden = pid === ctx.personId ? false : (fields.hidden_from_recipient ?? true);
+    const sec = normalizeSecrecy(
+      pid === ctx.personId ? false : (fields.hidden_from_recipient ?? true),
+      fields.show_as_secret ?? false,
+      fields.secret_hides_cost ?? true,
+    );
     return run(
-      `INSERT INTO gifts (list_id, person_id, description, cost_cents, quantity, status, giver, notes, hidden_from_recipient, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO gifts (list_id, person_id, description, cost_cents, quantity, status, giver, notes,
+                          hidden_from_recipient, show_as_secret, secret_hides_cost, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ctx.listId,
       pid,
       fields.description!,
@@ -59,7 +64,9 @@ giftsRouter.post("/lists/:id/gifts", (req, res) => {
       fields.status ?? "bought",
       fields.giver ?? "",
       fields.notes ?? "",
-      hidden ? 1 : 0,
+      sec.hidden ? 1 : 0,
+      sec.showAsSecret ? 1 : 0,
+      sec.secretHidesCost ? 1 : 0,
       ctx.userId,
     ).id;
   });
@@ -80,7 +87,7 @@ giftsRouter.get("/lists/:id/gifts/:giftId", (req, res) => {
 giftsRouter.patch("/lists/:id/gifts/:giftId", (req, res) => {
   const ctx = requireList(req, "editor");
   const id = giftId(req);
-  const current = getVisibleGift(ctx, id); // invisible gifts behave as if they don't exist
+  const current = getEditableGift(ctx, id); // invisible gifts (and secret gifts for their recipient) behave as if they don't exist
   if (!current) throw new HttpError(404, "gift not found");
   const body = asObject(req.body);
   const errors: FieldError[] = [];
@@ -97,12 +104,16 @@ giftsRouter.patch("/lists/:id/gifts/:giftId", (req, res) => {
   }
 
   const personId = newPersonId ?? current.person_id;
-  let hidden = fields.hidden_from_recipient ?? current.hidden_from_recipient;
-  if (personId === ctx.personId) hidden = false; // never let a caller hide a gift from themselves (they'd lose it)
+  const sec = normalizeSecrecy(
+    // never let a caller hide a gift from themselves (they'd lose it)
+    personId === ctx.personId ? false : (fields.hidden_from_recipient ?? current.hidden_from_recipient),
+    fields.show_as_secret ?? current.show_as_secret,
+    fields.secret_hides_cost ?? current.secret_hides_cost,
+  );
 
   run(
     `UPDATE gifts SET person_id = ?, description = ?, cost_cents = ?, quantity = ?, status = ?, giver = ?, notes = ?,
-            hidden_from_recipient = ?, updated_at = ? WHERE id = ? AND list_id = ?`,
+            hidden_from_recipient = ?, show_as_secret = ?, secret_hides_cost = ?, updated_at = ? WHERE id = ? AND list_id = ?`,
     personId,
     fields.description ?? current.description,
     fields.cost_cents !== undefined ? fields.cost_cents : current.cost === null ? null : Math.round(current.cost * 100),
@@ -110,7 +121,9 @@ giftsRouter.patch("/lists/:id/gifts/:giftId", (req, res) => {
     fields.status ?? current.status,
     fields.giver ?? current.giver,
     fields.notes ?? current.notes,
-    hidden ? 1 : 0,
+    sec.hidden ? 1 : 0,
+    sec.showAsSecret ? 1 : 0,
+    sec.secretHidesCost ? 1 : 0,
     nowIso(),
     id,
     ctx.listId,
@@ -121,7 +134,7 @@ giftsRouter.patch("/lists/:id/gifts/:giftId", (req, res) => {
 giftsRouter.delete("/lists/:id/gifts/:giftId", (req, res) => {
   const ctx = requireList(req, "editor");
   const id = giftId(req);
-  if (!getVisibleGift(ctx, id)) throw new HttpError(404, "gift not found");
+  if (!getEditableGift(ctx, id)) throw new HttpError(404, "gift not found");
   run("DELETE FROM gifts WHERE id = ? AND list_id = ?", id, ctx.listId);
   res.json({ ok: true });
 });

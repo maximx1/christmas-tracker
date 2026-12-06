@@ -1,12 +1,13 @@
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
-import { api, canEdit, fmtMoney, plural, type Gift, type ListDetail, type Person } from "../api.ts";
+import { api, canEdit, fmtMoney, plural, secrecyLabel, type Gift, type ListDetail, type Person } from "../api.ts";
 import { DESKTOP_QUERY, useFetch, useMediaQuery } from "../hooks.ts";
 import { useToast } from "../components/Toast.tsx";
 import { GiftSheet } from "../components/GiftSheet.tsx";
 import { AddPerson } from "../components/AddPerson.tsx";
+import { GiftPrice } from "../components/GiftPrice.tsx";
 import { DesktopList } from "./DesktopList.tsx";
-import { BackIcon, ChevronIcon, GearIcon, LockIcon, PlusIcon, WarnIcon } from "../components/Icons.tsx";
+import { BackIcon, ChevronIcon, GearIcon, GiftIcon, LockIcon, PlusIcon, WarnIcon } from "../components/Icons.tsx";
 
 type SheetState = { mode: "add"; personId: number | null } | { mode: "edit"; gift: Gift } | null;
 
@@ -231,34 +232,31 @@ function PersonCard({ person: p, gifts, isMe, expanded, editable, onToggle, onAd
 }
 
 function GiftRow({ gift: g, person, editable, onEdit }: { gift: Gift; person: Person; editable: boolean; onEdit: () => void }) {
+  const label = person.linked_user ? secrecyLabel(g, person.linked_user.display_name) : null;
   const inner = (
     <>
       <div className="gift-main">
-        <span className="gift-desc">
+        <span className={`gift-desc ${g.secret ? "secret" : ""}`}>
+          {g.secret && <GiftIcon size={14} />}
           {g.description}
           {g.quantity > 1 && <span className="qty"> ×{g.quantity}</span>}
         </span>
-        {g.cost == null ? (
-          <span className="warn" title="Price unknown — add it when you know it (0 if it was free)">
-            <WarnIcon size={13} /> No price
-          </span>
-        ) : (
-          <span className="money">{fmtMoney(g.cost)}</span>
-        )}
+        <GiftPrice gift={g} />
       </div>
       <div className="gift-sub">
         <span className={`chip status-${g.status}`}>{g.status}</span>
         {g.giver && <span className="muted">from {g.giver}</span>}
-        {g.hidden_from_recipient && person.linked_user && (
-          <span className="hidden-note" title={`Hidden from ${person.linked_user.display_name}`}>
-            <LockIcon size={13} /> hidden from {person.linked_user.display_name}
+        {label && (
+          <span className="hidden-note" title={label}>
+            <LockIcon size={13} /> {label}
           </span>
         )}
       </div>
       {g.notes && <div className="gift-notes">{g.notes}</div>}
     </>
   );
-  return editable ? (
+  // Secret gifts (as seen by the recipient) are read-only.
+  return editable && !g.secret ? (
     <button type="button" className="gift" onClick={onEdit}>
       {inner}
     </button>

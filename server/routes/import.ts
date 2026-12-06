@@ -1,8 +1,8 @@
 import { Router } from "express";
-import { requireList, visibleTo } from "../access.ts";
+import { giftSqlFor, requireList } from "../access.ts";
 import { all, run, tx } from "../db.ts";
 import { nextSortOrder } from "./people.ts";
-import { asObject, cleanString, has, HttpError, parseGiftFields } from "../util.ts";
+import { asObject, cleanString, has, HttpError, normalizeSecrecy, parseGiftFields } from "../util.ts";
 import type { FieldError, GiftFields } from "../util.ts";
 
 export const importRouter = Router();
@@ -103,11 +103,11 @@ importRouter.post("/lists/:id/import", (req, res) => {
 
     for (const p of people) ensurePerson(p.name, p.notes);
 
-    // duplicate detection only looks at gifts the caller can see
+    // duplicate detection only looks at gifts the caller sees unredacted (never a secret gift of their own)
     const seen = new Set<string>();
     if (!allowDuplicates) {
       const existing = all<{ person_id: number; description: string; cost_cents: number | null; giver: string }>(
-        `SELECT g.person_id, g.description, g.cost_cents, g.giver FROM gifts g WHERE g.list_id = ? AND ${visibleTo(ctx, "g")}`,
+        `SELECT g.person_id, g.description, g.cost_cents, g.giver FROM gifts g WHERE g.list_id = ? AND ${giftSqlFor(ctx).plain}`,
         ctx.listId,
       );
       for (const g of existing) seen.add(dupKey(g.person_id, g.description, g.cost_cents, g.giver));
@@ -128,10 +128,15 @@ importRouter.post("/lists/:id/import", (req, res) => {
         }
         seen.add(key);
       }
-      const hidden = personId === ctx.personId ? false : (f.hidden_from_recipient ?? true);
+      const sec = normalizeSecrecy(
+        personId === ctx.personId ? false : (f.hidden_from_recipient ?? true),
+        f.show_as_secret ?? false,
+        f.secret_hides_cost ?? true,
+      );
       run(
-        `INSERT INTO gifts (list_id, person_id, description, cost_cents, quantity, status, giver, notes, hidden_from_recipient, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO gifts (list_id, person_id, description, cost_cents, quantity, status, giver, notes,
+                            hidden_from_recipient, show_as_secret, secret_hides_cost, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ctx.listId,
         personId,
         f.description!,
@@ -140,7 +145,9 @@ importRouter.post("/lists/:id/import", (req, res) => {
         f.status ?? "bought",
         giver,
         f.notes ?? "",
-        hidden ? 1 : 0,
+        sec.hidden ? 1 : 0,
+        sec.showAsSecret ? 1 : 0,
+        sec.secretHidesCost ? 1 : 0,
         ctx.userId,
       );
       createdCount++;

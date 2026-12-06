@@ -923,6 +923,59 @@ button.gift:active {
   margin-top: 1px;
 }
 
+.field-hint {
+  margin: -4px 0 12px;
+  color: var(--ink-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Secrecy options: each level is indented under the one it depends on. */
+.check-sub {
+  margin-left: 32px;
+}
+.check-sub > .check {
+  min-height: 36px;
+}
+.check-help {
+  margin: -4px 0 6px 32px;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+  line-height: 1.35;
+}
+
+/* Gift price: line total, with the per-item cost beneath when quantity > 1. */
+.price {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex: none;
+}
+.price .each {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.price-hidden {
+  color: var(--ink-muted);
+  font-size: 0.85rem;
+  font-style: italic;
+  flex: none;
+}
+/* A redacted "Secret gift" (the recipient's view) */
+.gift-desc.secret,
+.cell-gift.secret {
+  font-style: italic;
+}
+.gift-desc.secret svg,
+.cell-gift.secret svg {
+  vertical-align: -2px;
+  margin-right: 5px;
+  color: var(--ink-muted);
+}
+
 /* ---------- layout wrappers (neutral on mobile) ---------- */
 
 .two-col,

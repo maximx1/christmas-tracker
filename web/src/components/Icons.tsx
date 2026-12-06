@@ -41,6 +41,13 @@ export const LockIcon = (p: P) => (
   </Svg>
 );
 
+export const GiftIcon = (p: P) => (
+  <Svg {...p}>
+    <rect x="3" y="8" width="18" height="4" rx="1" />
+    <path d="M5 12v9h14v-9M12 8v13M12 8H7.5a2.5 2.5 0 1 1 0-5C10 3 12 8 12 8zM12 8h4.5a2.5 2.5 0 1 0 0-5C14 3 12 8 12 8z" />
+  </Svg>
+);
+
 export const TrashIcon = (p: P) => (
   <Svg {...p}>
     <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v6M14 10v6" />

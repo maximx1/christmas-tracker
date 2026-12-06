@@ -108,12 +108,14 @@ CREATE TABLE gifts (
   list_id INTEGER NOT NULL REFERENCES lists(id) ON DELETE CASCADE,
   person_id INTEGER NOT NULL REFERENCES people(id) ON DELETE CASCADE,  -- recipient
   description TEXT NOT NULL,
-  cost_cents INTEGER,                     -- TOTAL cost of this line; NULL = unknown / TBD
+  cost_cents INTEGER,                     -- cost of ONE item (line total = cost_cents * quantity); NULL = unknown / TBD
   quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
   status TEXT NOT NULL DEFAULT 'bought' CHECK (status IN ('planned','bought','wrapped','given')),
   giver TEXT NOT NULL DEFAULT '',         -- free text: "Santa", "Grandma (handmade)", "Mom & Dad"
   notes TEXT NOT NULL DEFAULT '',
   hidden_from_recipient INTEGER NOT NULL DEFAULT 1,
+  show_as_secret INTEGER NOT NULL DEFAULT 0,      -- (migration 2) hidden gifts only: recipient sees a redacted "Secret gift"
+  secret_hides_cost INTEGER NOT NULL DEFAULT 1,   -- (migration 2) ...and its price is hidden from them
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (...),
   updated_at TEXT NOT NULL DEFAULT (...)
@@ -161,22 +163,33 @@ CREATE TABLE api_tokens (
 Roles on a list: `owner` (everything, incl. members/rename/delete), `editor` (CRUD people + gifts +
 import), `viewer` (read only). Non-members get **404** for anything about the list (don't leak existence).
 
-**Gift visibility — the core privacy rule.** For caller `U` on list `L`, let
-`myPersonId = list_members(L, U).person_id`. A gift `g` is visible iff
-`NOT (g.hidden_from_recipient = 1 AND g.person_id = myPersonId)`.
+**Gift privacy — the core rule.** For caller `U` on list `L`, let
+`myPersonId = list_members(L, U).person_id`. The caller is the gift's *recipient* when
+`g.hidden_from_recipient = 1 AND g.person_id = myPersonId`; everyone else sees every gift as stored.
+For a recipient there are three modes (plus "not hidden", `hidden_from_recipient = 0`, a normal gift):
 
-- Implement as one SQL fragment/helper used by **every** query that reads gifts or aggregates them
+- **hidden** (`show_as_secret = 0`): invisible. visible = `NOT (hidden_from_recipient = 1 AND person_id IS myPersonId AND show_as_secret = 0)`.
+- **secret, price hidden** (`show_as_secret = 1, secret_hides_cost = 1`): redacted row; adds its quantity to the
+  recipient's count, nothing to their money total, and does not count as no-price.
+- **secret, price shown** (`show_as_secret = 1, secret_hides_cost = 0`): redacted row with its price; counts like a normal gift.
+
+- Implement as SQL fragments/helpers in `access.ts` (`giftSql`) used by **every** query that reads gifts or aggregates them
   (gift lists, single gift fetch, people totals, list totals, `/lists` overview totals, import duplicate
   checks that report back to the caller).
 - Invisible gifts behave as if they don't exist: GET/PATCH/DELETE by id → 404; they are excluded from all
-  counts and totals.
+  counts and totals. A secret gift is readable by its recipient (redacted) but PATCH/DELETE → 404.
+- Redaction happens on the server: for the recipient of a secret gift the API returns `description: "Secret gift"`,
+  `giver: ""`, `notes: ""`, `created_by: null`, `secret: true`, and when the price is hidden `cost: null`,
+  `line_total: null`, `cost_hidden: true` (status and quantity are kept).
 - When a caller creates a gift for their own linked person, force `hidden_from_recipient = 0`
-  (otherwise they'd create something they can't see).
+  (otherwise they'd create something they can't see). On write, if `hidden_from_recipient` is false then
+  `show_as_secret = 0` and `secret_hides_cost = 1`.
+- Import duplicate detection only considers gifts the importer sees unredacted (not their own invisible or secret gifts).
 
-Totals (computed over visible gifts only):
+Totals (computed over gifts visible to the caller):
 - `count` = SUM(quantity)
-- `total` = SUM(cost_cents) / 100 over gifts with a known cost (dollars, number)
-- `tbd_count` = number of gift rows with `cost_cents IS NULL`
+- `total` = SUM(cost_cents * quantity) / 100 over gifts with a known cost (dollars, number); 0 for a secret gift with its price hidden
+- `tbd_count` = number of gift rows with `cost_cents IS NULL`; 0 for a secret gift with its price hidden
 
 ## HTTP API — all under `/api/v1`, JSON in/out
 
@@ -238,12 +251,13 @@ People ordered by `sort_order, name`.
 Gift object:
 ```json
 {"id": 9, "person_id": 3, "person_name": "Ava", "description": "Lego kit",
- "cost": 15.0, "quantity": 1, "status": "bought", "giver": "", "notes": "",
- "hidden_from_recipient": true, "created_by": {"id": 1, "display_name": "Alex"},
+ "cost": 15.0, "line_total": 30.0, "quantity": 2, "status": "bought", "giver": "", "notes": "",
+ "hidden_from_recipient": true, "show_as_secret": false, "secret_hides_cost": true,
+ "secret": false, "cost_hidden": false, "created_by": {"id": 1, "display_name": "Alex"},
  "created_at": "…", "updated_at": "…"}
 ```
 | GET | `/lists/:id/gifts` | query `?person_id=` optional | visible gifts, newest first |
-| POST | `/lists/:id/gifts` | `{person_id` **or** `person_name, description, cost?, quantity?, status?, giver?, notes?, hidden_from_recipient?}` — `person_name` matches case-insensitively and **creates the person if missing** | `201 gift` |
+| POST | `/lists/:id/gifts` | `{person_id` **or** `person_name, description, cost?` (per item)`, quantity?, status?, giver?, notes?, hidden_from_recipient?, show_as_secret?, secret_hides_cost?}` — `person_name` matches case-insensitively and **creates the person if missing** | `201 gift` |
 | GET | `/lists/:id/gifts/:giftId` | – | `gift` |
 | PATCH | `/lists/:id/gifts/:giftId` | any subset of the writable fields (incl. `person_id`) | `gift` |
 | DELETE | `/lists/:id/gifts/:giftId` | – | `{ok:true}` |
@@ -256,7 +270,8 @@ Gift object:
   "people": [{"name": "Leo", "notes": "optional"}],
   "gifts": [
     {"person": "Ava", "description": "Lego kit", "cost": 15, "quantity": 1,
-     "status": "bought", "giver": "", "notes": "", "hidden_from_recipient": true}
+     "status": "bought", "giver": "", "notes": "", "hidden_from_recipient": true,
+     "show_as_secret": false, "secret_hides_cost": true}
   ]
 }
 ```
@@ -322,13 +337,16 @@ Format money as `$1,234.50`; `null` → "TBD".
 - `/lists/:id` — **the main screen**:
   - Sticky header: list name, grand totals (`N gifts · $X` and `TBD: n` if any).
   - People as cards/rows: name, count, total. Tap to expand → that person's gifts (description,
-    qty if >1, cost, status chip, giver, a small "hidden from <name>" lock icon/text when hidden and the
-    person is linked). Tap a gift → edit sheet (editor+). Delete with a confirm.
+    qty if >1, line total with "$X each" when qty > 1, status chip, giver, a small lock label when hidden and the
+    person is linked: "Hidden from <name>" / "Secret to <name>" / "Secret to <name> (price shown)").
+    Secret gifts seen by their recipient show as an italic "Secret gift" with "Hidden" as the price and are not editable. Tap a gift → edit sheet (editor+). Delete with a confirm.
   - Floating red "+" button (editor+) → **Add gift sheet** (bottom sheet on mobile): person select
     (with "+ New person…" option that reveals a name field), description (autofocus), cost (numeric
-    keypad `inputmode="decimal"`, blank = TBD), quantity stepper, status (segmented: planned / bought /
+    keypad `inputmode="decimal"`, blank = TBD; labelled "Item cost", with a "2 × $1.00 = $2.00" hint when qty > 1),
+    quantity stepper, status (segmented: planned / bought /
     wrapped / given; default bought), giver, notes, "Hide from <person> if they have an account"
-    toggle (default on). Pre-select the person when opened from an expanded person card.
+    toggle (default on); when on, a sub-option "Still count it for them as a secret gift" (default off); when that is on,
+    a further sub-option "Hide the price too" (default on). Pre-select the person when opened from an expanded person card.
     After save: keep the sheet's person, clear the rest, show a small toast — fast repeated entry.
   - "Add person" (editor+) inline at the bottom of the people list.
   - Link to settings (owner) via a gear icon.

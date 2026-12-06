@@ -61,12 +61,21 @@ export interface Gift {
   person_id: number;
   person_name: string;
   description: string;
+  /** cost of ONE item (null = unknown, or hidden: see cost_hidden) */
   cost: number | null;
+  /** cost × quantity (null when cost is null) */
+  line_total: number | null;
   quantity: number;
   status: GiftStatus;
   giver: string;
   notes: string;
   hidden_from_recipient: boolean;
+  show_as_secret: boolean;
+  secret_hides_cost: boolean;
+  /** You are the recipient and this is a redacted "Secret gift" (read-only). */
+  secret: boolean;
+  /** The price was withheld from you (secret gift with its price hidden). */
+  cost_hidden: boolean;
   created_by: { id: number; display_name: string } | null;
   created_at: string;
   updated_at: string;
@@ -82,6 +91,8 @@ export interface GiftInput {
   giver?: string;
   notes?: string;
   hidden_from_recipient?: boolean;
+  show_as_secret?: boolean;
+  secret_hides_cost?: boolean;
 }
 
 export interface ApiToken {
@@ -231,6 +242,13 @@ const moneyFmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "
 /** `$1,234.50`; null → "TBD". */
 export function fmtMoney(n: number | null | undefined): string {
   return n == null ? "TBD" : moneyFmt.format(n);
+}
+
+/** How a gift is kept from its (linked) recipient, for everyone else's eyes; null when it isn't. */
+export function secrecyLabel(g: Gift, name: string): string | null {
+  if (!g.hidden_from_recipient) return null;
+  if (!g.show_as_secret) return `Hidden from ${name}`;
+  return g.secret_hides_cost ? `Secret to ${name}` : `Secret to ${name} (price shown)`;
 }
 
 export function errMsg(e: unknown): string {

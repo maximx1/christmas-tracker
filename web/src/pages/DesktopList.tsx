@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useLocation, useSearch } from "wouter";
-import { fmtMoney, plural, STATUSES, type Gift, type ListDetail, type Person } from "../api.ts";
+import { fmtMoney, plural, secrecyLabel, STATUSES, type Gift, type ListDetail, type Person } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import { AddPerson } from "../components/AddPerson.tsx";
-import { BackIcon, DownIcon, GearIcon, LockIcon, PlusIcon, UpIcon, WarnIcon } from "../components/Icons.tsx";
+import { GiftPrice } from "../components/GiftPrice.tsx";
+import { BackIcon, DownIcon, GearIcon, GiftIcon, LockIcon, PlusIcon, UpIcon, WarnIcon } from "../components/Icons.tsx";
 
 type Selection = number | "all";
 type SortKey = "gift" | "person" | "price" | "status";
@@ -52,7 +53,7 @@ export function DesktopList({ list, gifts, error, editable, sheetOpen, reload, o
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
     let out = gifts.filter((g) => selected === "all" || g.person_id === selected);
-    if (noPriceOnly) out = out.filter((g) => g.cost == null);
+    if (noPriceOnly) out = out.filter((g) => g.cost == null && !g.cost_hidden);
     if (q) {
       out = out.filter((g) =>
         [g.description, g.giver, g.notes, g.person_name].some((f) => f.toLowerCase().includes(q)),
@@ -71,8 +72,8 @@ export function DesktopList({ list, gifts, error, editable, sheetOpen, reload, o
         case "status":
           return STATUSES.indexOf(a.status) - STATUSES.indexOf(b.status);
         case "price":
-          // Unknown prices sort below every known price.
-          return (a.cost ?? -1) - (b.cost ?? -1);
+          // Sorts by line total (cost × quantity). Unknown or hidden prices sort below every known price.
+          return (a.line_total ?? -1) - (b.line_total ?? -1);
       }
     };
     const sign = sort?.dir === "desc" ? -1 : 1;
@@ -287,7 +288,9 @@ export function DesktopList({ list, gifts, error, editable, sheetOpen, reload, o
                   {rows.map((g) => {
                     const person = peopleById.get(g.person_id);
                     const linked = person?.linked_user ?? null;
-                    const activate = editable
+                    const label = linked ? secrecyLabel(g, linked.display_name) : null;
+                    const canOpen = editable && !g.secret; // secret gifts (as seen by the recipient) are read-only
+                    const activate = canOpen
                       ? {
                           onClick: () => onEdit(g),
                           onKeyDown: (e: KeyboardEvent<HTMLTableRowElement>) => {
@@ -301,9 +304,10 @@ export function DesktopList({ list, gifts, error, editable, sheetOpen, reload, o
                         }
                       : {};
                     return (
-                      <tr key={g.id} className={editable ? "clickable" : undefined} {...activate}>
+                      <tr key={g.id} className={canOpen ? "clickable" : undefined} {...activate}>
                         {showPerson && <td className="cell-person">{g.person_name}</td>}
-                        <td className="cell-gift">
+                        <td className={`cell-gift ${g.secret ? "secret" : ""}`}>
+                          {g.secret && <GiftIcon size={14} />}
                           {g.description}
                           {g.quantity > 1 && <span className="qty"> ×{g.quantity}</span>}
                           {g.giver && <span className="cell-giver">from {g.giver}</span>}
@@ -312,23 +316,17 @@ export function DesktopList({ list, gifts, error, editable, sheetOpen, reload, o
                           <span className={`chip status-${g.status}`}>{g.status}</span>
                         </td>
                         <td className="num">
-                          {g.cost == null ? (
-                            <span className="warn" title="Price unknown — add it when you know it (0 if it was free)">
-                              <WarnIcon size={13} /> No price
-                            </span>
-                          ) : (
-                            <span className="money">{fmtMoney(g.cost)}</span>
-                          )}
+                          <GiftPrice gift={g} />
                         </td>
                         <td className="cell-notes" title={g.notes || undefined}>
                           <span>{g.notes}</span>
                         </td>
                         {showLock && (
                           <td className="lock-col">
-                            {g.hidden_from_recipient && linked && (
-                              <span title={`Hidden from ${linked.display_name}`}>
+                            {label && (
+                              <span title={label}>
                                 <LockIcon size={14} />
-                                <span className="sr-only">Hidden from {linked.display_name}</span>
+                                <span className="sr-only">{label}</span>
                               </span>
                             )}
                           </td>
@@ -379,7 +377,7 @@ function PersonPanel({ person: p, editable, onAdd }: { person: Person; editable:
           </p>
           {p.linked_user && (
             <p className="muted dl-linked">
-              <LockIcon size={13} /> Linked to {p.linked_user.display_name} — gifts marked hidden are not shown to them.
+              <LockIcon size={13} /> Linked to {p.linked_user.display_name} — gifts hidden from them are not shown (secret ones show as "Secret gift").
             </p>
           )}
           {p.notes && <p className="person-notes">{p.notes}</p>}

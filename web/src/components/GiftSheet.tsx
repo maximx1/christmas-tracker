@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
-import { api, errMsg, STATUSES, type Gift, type GiftStatus, type Person } from "../api.ts";
+import { api, errMsg, fmtMoney, STATUSES, type Gift, type GiftStatus, type Person } from "../api.ts";
 import { Sheet } from "./Sheet.tsx";
 import { useToast } from "./Toast.tsx";
 import { TrashIcon, WarnIcon } from "./Icons.tsx";
@@ -45,11 +45,14 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
   const [giver, setGiver] = useState(gift?.giver ?? "");
   const [notes, setNotes] = useState(gift?.notes ?? "");
   const [hide, setHide] = useState(gift?.hidden_from_recipient ?? true);
+  const [asSecret, setAsSecret] = useState(gift?.show_as_secret ?? false);
+  const [hidePrice, setHidePrice] = useState(gift?.secret_hides_cost ?? true);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const selected = people.find((p) => String(p.id) === personId);
   const isMe = selected != null && selected.id === myPersonId;
+  const costNum = parseCost(cost);
   const hideName = selected?.name ?? (personId === NEW && newName.trim() ? newName.trim() : "them");
 
   async function submit(e: FormEvent) {
@@ -58,7 +61,6 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
     setErr(null);
     const desc = description.trim();
     if (!desc) return setErr("What is the gift?");
-    const costNum = parseCost(cost);
     if (costNum === undefined) return setErr("Cost must be a number (0 if free, or leave blank if unknown).");
     if (personId === "") return setErr("Pick who it's for.");
     if (personId === NEW && !newName.trim()) return setErr("Enter the new person's name.");
@@ -71,6 +73,8 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
       giver: giver.trim(),
       notes: notes.trim(),
       hidden_from_recipient: isMe ? false : hide,
+      show_as_secret: asSecret,
+      secret_hides_cost: hidePrice,
       ...(personId === NEW ? { person_name: newName.trim() } : { person_id: Number(personId) }),
     };
 
@@ -94,6 +98,8 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
         setGiver("");
         setNotes("");
         setHide(true);
+        setAsSecret(false);
+        setHidePrice(true);
         await onSaved(saved);
         descRef.current?.focus();
       }
@@ -164,7 +170,7 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
 
         <div className="row2">
           <label className="field">
-            <span>Total cost</span>
+            <span>Item cost</span>
             <div className="money-input">
               <span aria-hidden="true">$</span>
               <input
@@ -201,6 +207,11 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
             </div>
           </div>
         </div>
+        {quantity > 1 && costNum != null && (
+          <p className="field-hint">
+            {quantity} × {fmtMoney(costNum)} = {fmtMoney(Math.round(costNum * quantity * 100) / 100)}
+          </p>
+        )}
         {cost.trim() === "" && (
           <p className="field-warn">
             <WarnIcon size={15} />
@@ -254,6 +265,24 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
             {isMe ? "This is you, so it will be visible to you" : `Hide from ${hideName} if they have an account`}
           </span>
         </label>
+        {!isMe && hide && (
+          <div className="check-sub">
+            <label className="check">
+              <input type="checkbox" checked={asSecret} onChange={(e) => setAsSecret(e.target.checked)} />
+              <span>Still count it for them as a secret gift</span>
+            </label>
+            <p className="check-help">They'll see "Secret gift" in their list instead of what it is.</p>
+            {asSecret && (
+              <div className="check-sub">
+                <label className="check">
+                  <input type="checkbox" checked={hidePrice} onChange={(e) => setHidePrice(e.target.checked)} />
+                  <span>Hide the price too</span>
+                </label>
+                <p className="check-help">Counts as a gift for them, but adds nothing to the totals they see.</p>
+              </div>
+            )}
+          </div>
+        )}
 
         {err && (
           <p className="error" role="alert">
