@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { errMsg } from "./api.ts";
 
 /** Load data on mount / when deps change. `reload()` refetches without flipping back to loading. */
@@ -37,3 +37,22 @@ export function useFetch<T>(fn: () => Promise<T>, deps: unknown[]) {
 
   return { data, error, loading, reload, setData };
 }
+
+/** Tracks a CSS media query (matchMedia + change listener). */
+export function useMediaQuery(query: string): boolean {
+  const subscribe = useCallback(
+    (cb: () => void) => {
+      const mql = window.matchMedia(query);
+      mql.addEventListener("change", cb);
+      return () => mql.removeEventListener("change", cb);
+    },
+    [query],
+  );
+  return useSyncExternalStore(
+    subscribe,
+    () => window.matchMedia(query).matches,
+    () => false,
+  );
+}
+
+export const DESKTOP_QUERY = "(min-width: 1024px)";

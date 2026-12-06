@@ -24,10 +24,14 @@ export function Settings({ id }: { id: number }) {
         </div>
       </div>
 
-      {owner && <ListInfo list={list} onSaved={reload} />}
-      <Members list={list} owner={owner} onChanged={reload} />
-      {owner && <PeopleSection list={list} onChanged={reload} />}
-      {owner && <DangerZone list={list} />}
+      <div className="two-col">
+        <div className="col">
+          {owner && <ListInfo list={list} onSaved={reload} />}
+          <Members list={list} owner={owner} onChanged={reload} />
+        </div>
+        <div className="col">{owner && <PeopleSection list={list} onChanged={reload} />}</div>
+        <div className="col span-all">{owner && <DangerZone list={list} />}</div>
+      </div>
     </>
   );
 }

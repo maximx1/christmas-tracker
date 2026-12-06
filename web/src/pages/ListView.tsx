@@ -1,9 +1,11 @@
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "wouter";
-import { api, canEdit, errMsg, fmtMoney, plural, type Gift, type ListDetail, type Person } from "../api.ts";
-import { useFetch } from "../hooks.ts";
+import { api, canEdit, fmtMoney, plural, type Gift, type ListDetail, type Person } from "../api.ts";
+import { DESKTOP_QUERY, useFetch, useMediaQuery } from "../hooks.ts";
 import { useToast } from "../components/Toast.tsx";
 import { GiftSheet } from "../components/GiftSheet.tsx";
+import { AddPerson } from "../components/AddPerson.tsx";
+import { DesktopList } from "./DesktopList.tsx";
 import { BackIcon, ChevronIcon, GearIcon, LockIcon, PlusIcon, WarnIcon } from "../components/Icons.tsx";
 
 type SheetState = { mode: "add"; personId: number | null } | { mode: "edit"; gift: Gift } | null;
@@ -18,6 +20,7 @@ export function ListView({ id }: { id: number }) {
   const [open, setOpen] = useState<Set<number>>(() => new Set());
   const [sheet, setSheet] = useState<SheetState>(null);
   const [lastPerson, setLastPerson] = useState<number | null>(null);
+  const desktop = useMediaQuery(DESKTOP_QUERY);
 
   const giftsByPerson = useMemo(() => {
     const m = new Map<number, Gift[]>();
@@ -55,6 +58,41 @@ export function ListView({ id }: { id: number }) {
     });
 
   const fabPerson = open.size === 1 ? [...open][0]! : lastPerson;
+
+  const sheetEl =
+    sheet && editable ? (
+      <GiftSheet
+        key={sheet.mode === "edit" ? `e${sheet.gift.id}` : "add"}
+        listId={list.id}
+        people={list.people}
+        myPersonId={list.my_person_id}
+        gift={sheet.mode === "edit" ? sheet.gift : undefined}
+        defaultPersonId={sheet.mode === "add" ? sheet.personId : null}
+        onSaved={async (g) => {
+          if (g) setLastPerson(g.person_id);
+          await reload();
+        }}
+        onClose={() => setSheet(null)}
+      />
+    ) : null;
+
+  if (desktop) {
+    return (
+      <>
+        <DesktopList
+          list={list}
+          gifts={data.gifts}
+          error={error}
+          editable={editable}
+          sheetOpen={sheet != null}
+          reload={reload}
+          onAdd={(personId) => setSheet({ mode: "add", personId })}
+          onEdit={(g) => setSheet({ mode: "edit", gift: g })}
+        />
+        {sheetEl}
+      </>
+    );
+  }
 
   return (
     <>
@@ -115,21 +153,7 @@ export function ListView({ id }: { id: number }) {
         </button>
       )}
 
-      {sheet && editable && (
-        <GiftSheet
-          key={sheet.mode === "edit" ? `e${sheet.gift.id}` : "add"}
-          listId={list.id}
-          people={list.people}
-          myPersonId={list.my_person_id}
-          gift={sheet.mode === "edit" ? sheet.gift : undefined}
-          defaultPersonId={sheet.mode === "add" ? sheet.personId : null}
-          onSaved={async (g) => {
-            if (g) setLastPerson(g.person_id);
-            await reload();
-          }}
-          onClose={() => setSheet(null)}
-        />
-      )}
+      {sheetEl}
     </>
   );
 }
@@ -240,44 +264,5 @@ function GiftRow({ gift: g, person, editable, onEdit }: { gift: Gift; person: Pe
     </button>
   ) : (
     <div className="gift">{inner}</div>
-  );
-}
-
-function AddPerson({ listId, nextOrder, onAdded }: { listId: number; nextOrder: number; onAdded: (name: string) => Promise<void> }) {
-  const toast = useToast();
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    const n = name.trim();
-    if (!n || busy) return;
-    setBusy(true);
-    try {
-      await api.createPerson(listId, { name: n, sort_order: nextOrder });
-      setName("");
-      await onAdded(n);
-    } catch (e2) {
-      toast(errMsg(e2), "error");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <form onSubmit={submit} className="add-person">
-      <input
-        className="input"
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="Add a person…"
-        aria-label="New person's name"
-        maxLength={100}
-        autoComplete="off"
-      />
-      <button className="btn btn-secondary" disabled={busy || !name.trim()}>
-        Add
-      </button>
-    </form>
   );
 }

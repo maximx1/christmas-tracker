@@ -15,9 +15,15 @@ export function Account() {
   return (
     <>
       <h1 className="page-title">Account</h1>
-      <Profile />
-      <Password />
-      <Tokens />
+      <div className="two-col">
+        <div className="col">
+          <Profile />
+          <Password />
+        </div>
+        <div className="col">
+          <Tokens />
+        </div>
+      </div>
     </>
   );
 }
