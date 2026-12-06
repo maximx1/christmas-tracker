@@ -34,14 +34,14 @@ export function ListView({ id }: { id: number }) {
       <>
         <p className="error-box">{error}</p>
         <p>
-          <Link href="/" className="onpine-link">
+          <Link href="/" className="page-link">
             ← My lists
           </Link>
         </p>
       </>
     );
   }
-  if (!data) return <p className="onpine">Loading…</p>;
+  if (!data) return <p className="page-note">Loading…</p>;
 
   const { list } = data;
   const editable = canEdit(list.role);
@@ -76,7 +76,7 @@ export function ListView({ id }: { id: number }) {
 
       <div className="stack">
         {list.people.length === 0 && (
-          <p className="onpine">{editable ? "No people yet. Add someone below, or tap + to add a gift." : "No people yet."}</p>
+          <p className="page-note">{editable ? "No people yet. Add someone below, or tap + to add a gift." : "No people yet."}</p>
         )}
         {list.people.map((p) => (
           <PersonCard
@@ -138,8 +138,8 @@ function Summary({ list }: { list: ListDetail }) {
   const t = list.totals;
   return (
     <p className="summary">
-      {plural(t.count, "gift")} · <span className="money-on-pine">{fmtMoney(t.total)}</span>
-      {t.tbd_count > 0 && <span className="tbd-on-pine"> · TBD: {t.tbd_count}</span>}
+      {plural(t.count, "gift")} · <span className="money">{fmtMoney(t.total)}</span>
+      {t.tbd_count > 0 && <> · <span className="tbd">TBD: {t.tbd_count}</span></>}
     </p>
   );
 }

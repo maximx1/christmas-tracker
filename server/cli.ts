@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { hashPassword, validatePassword } from "./auth.ts";
 import { all, get, run } from "./db.ts";
 import { HttpError } from "./util.ts";
@@ -7,7 +8,8 @@ const USERNAME_RE = /^[a-zA-Z0-9_.-]{2,32}$/;
 const usage = `Usage:
   npm run cli -- create-user <username> <display_name> <password>
   npm run cli -- reset-password <username> <password>
-  npm run cli -- list-users`;
+  npm run cli -- list-users
+  npm run cli -- backup <path for the copy>`;
 
 async function main(): Promise<void> {
   const [cmd, ...args] = process.argv.slice(2);
@@ -39,6 +41,15 @@ async function main(): Promise<void> {
       );
       for (const u of rows) console.log(`${u.id}\t${u.username}\t${u.display_name}\t${u.created_at}`);
       if (!rows.length) console.log("(no users)");
+      return;
+    }
+    case "backup": {
+      const [target] = args;
+      if (!target) return fail(usage);
+      if (existsSync(target)) return fail(`${target} already exists; choose a new file name`);
+      // VACUUM INTO writes a consistent snapshot in one transaction, safe while the server runs.
+      run("VACUUM INTO ?", target);
+      console.log(`backed up to ${target}`);
       return;
     }
     default:

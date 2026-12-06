@@ -10,7 +10,23 @@ Who got what, and how much it cost. Mobile-first, one Node process, one SQLite f
 - API tokens for bots / LLMs, with optional read-only and single-list scope
 - It snows. Sometimes.
 
-## Run it
+## Install on a server (Docker Compose)
+
+**Back up first** if a copy is already running: `deploy/backup.sh /var/backups/christmas-tracker`.
+
+```bash
+cp .env.docker.example .env
+```
+
+```bash
+docker compose up -d --build
+```
+
+The database lives in the `data` volume. Settings, HTTPS, accounts, nightly backups, updating and
+restoring are all in [docs/deploy.md](docs/deploy.md). Never run `docker compose down -v`: it deletes
+the database.
+
+## Run it locally
 
 Needs Node 24+ (uses built-in `node:sqlite` and runs the TypeScript server directly).
 
@@ -39,7 +55,7 @@ npm run build && npm start
 | `ALLOW_SIGNUP` | true | set `false` once the family has accounts |
 | `COOKIE_SECURE` | false | `true` when served over HTTPS |
 
-Admin CLI: `npm run cli -- list-users`, `npm run cli -- reset-password <user> <password>`,
+Admin CLI: `npm run cli -- backup <file>`, `npm run cli -- list-users`, `npm run cli -- reset-password <user> <password>`,
 `npm run cli -- create-user <user> <display name> <password>`.
 
 ## API & LLM imports

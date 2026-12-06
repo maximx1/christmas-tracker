@@ -1,0 +1,88 @@
+# Christmas Tracker on a server. See docs/deploy.md.
+#
+#   cp .env.docker.example .env     # then look it over
+#   docker compose up -d --build
+#
+# Optional extras, switched on with profiles:
+#   docker compose --profile caddy up -d      # bundled HTTPS reverse proxy
+#   docker compose --profile autoheal up -d   # restart the app if it stops answering
+
+name: christmas-tracker
+
+services:
+  app:
+    build: .
+    image: christmas-tracker:latest
+    # Comes back after a crash and after the server reboots (while Docker itself is enabled).
+    restart: unless-stopped
+    # A tiny init process, so stop signals reach the server and it exits promptly.
+    init: true
+    environment:
+      ALLOW_SIGNUP: ${ALLOW_SIGNUP:-true}
+      # The session cookie is HTTPS-only. Set to false in .env only if you open the app over
+      # plain http (for example http://192.168.1.20:3000 on your home network).
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+    ports:
+      # Only this machine can reach the port by default; a reverse proxy on the host does
+      # the rest. Set APP_BIND=0.0.0.0 in .env to expose it to the network directly.
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-3000}:3000"
+    volumes:
+      # christmas.db, the whole database. A Docker volume unless DATA_MOUNT in .env names a
+      # host folder.
+      - ${DATA_MOUNT:-data}:/data
+    # Nothing in the image needs to change at runtime: only /data and a scratch /tmp are writable.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "3"
+    labels:
+      autoheal: "true"
+
+  # Automatic HTTPS for a domain that points at this server. Skip this if you already run
+  # a reverse proxy; point that at 127.0.0.1:3000 instead (see docs/deploy.md).
+  caddy:
+    profiles: [caddy]
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - app
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "3"
+
+  # Docker restarts a container that exits, but not one that is still running and failing
+  # its health check. This does. It needs the Docker socket, which is why it is opt-in.
+  autoheal:
+    profiles: [autoheal]
+    image: willfarrell/autoheal:latest
+    restart: unless-stopped
+    environment:
+      AUTOHEAL_CONTAINER_LABEL: autoheal
+      AUTOHEAL_INTERVAL: "30"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+
+volumes:
+  data:
+  caddy_data:
+  caddy_config:

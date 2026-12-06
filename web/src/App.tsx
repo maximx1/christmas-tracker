@@ -15,7 +15,7 @@ function Routes() {
   const [isRegister] = useRoute("/register");
   const publicPage = isLogin || isRegister;
 
-  if (loading) return <p className="onpine center">Loading…</p>;
+  if (loading) return <p className="page-note center">Loading…</p>;
   if (!user && !publicPage) return <Redirect to="/login" replace />;
   if (user && publicPage) return <Redirect to="/" replace />;
 

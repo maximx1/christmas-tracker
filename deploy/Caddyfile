@@ -1,0 +1,6 @@
+# Used by the "caddy" profile in compose.yaml. APP_DOMAIN comes from .env.
+# Caddy obtains and renews the certificate by itself; ports 80 and 443 must reach this server.
+{$APP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:3000
+}

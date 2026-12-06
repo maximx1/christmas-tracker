@@ -1,0 +1,11 @@
+# Keep the build context small and keep local state and secrets out of the image.
+node_modules
+web/dist
+data
+import
+backups
+.git
+.env
+.env.*
+!.env.docker.example
+.claude

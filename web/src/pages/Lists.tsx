@@ -29,9 +29,9 @@ export function Lists() {
   return (
     <>
       <h1 className="page-title">My lists</h1>
-      {loading && <p className="onpine">Loading…</p>}
+      {loading && <p className="page-note">Loading…</p>}
       {error && <p className="error-box">{error}</p>}
-      {lists && lists.length === 0 && <p className="onpine">No lists yet. Make your first one below.</p>}
+      {lists && lists.length === 0 && <p className="page-note">No lists yet. Make your first one below.</p>}
       <div className="stack">
         {lists?.map((l) => (
           <Link key={l.id} href={`/lists/${l.id}`} className="card list-card">

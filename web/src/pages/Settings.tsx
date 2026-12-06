@@ -9,7 +9,7 @@ import { BackIcon, DownIcon, TrashIcon, UpIcon } from "../components/Icons.tsx";
 export function Settings({ id }: { id: number }) {
   const { data: list, error, reload } = useFetch(() => api.getList(id), [id]);
   if (error && !list) return <p className="error-box">{error}</p>;
-  if (!list) return <p className="onpine">Loading…</p>;
+  if (!list) return <p className="page-note">Loading…</p>;
   const owner = list.role === "owner";
 
   return (

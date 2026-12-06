@@ -58,6 +58,14 @@ function startCanvas(): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
+  const readColor = () =>
+    getComputedStyle(document.documentElement).getPropertyValue("--snowflake").trim() || "#fff";
+  let flakeColor = readColor();
+  const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+  scheme.addEventListener("change", () => {
+    flakeColor = readColor();
+  });
+
   const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   const count = reduced ? 40 : 120;
   const speed = reduced ? 0.35 : 1;
@@ -105,10 +113,12 @@ function startCanvas(): void {
       if (f.x < -10) f.x = w + 10;
       else if (f.x > w + 10) f.x = -10;
       ctx.beginPath();
-      ctx.fillStyle = `rgba(255,255,255,${f.alpha})`;
+      ctx.globalAlpha = f.alpha;
+      ctx.fillStyle = flakeColor;
       ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
       ctx.fill();
     }
+    ctx.globalAlpha = 1;
     raf = requestAnimationFrame(frame);
   };
 
