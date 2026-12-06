@@ -77,3 +77,7 @@ curl -H "Authorization: Bearer xmas_..." http://localhost:3000/api/v1/lists
 ## Design notes
 
 See [SPEC.md](SPEC.md) for the data model, access rules, and API contract.
+
+## License
+
+[MIT](LICENSE)
