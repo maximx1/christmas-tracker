@@ -44,6 +44,7 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
   const [status, setStatus] = useState<GiftStatus>(gift?.status ?? "bought");
   const [giver, setGiver] = useState(gift?.giver ?? "");
   const [notes, setNotes] = useState(gift?.notes ?? "");
+  const [priv, setPriv] = useState(gift?.private ?? false);
   const [hide, setHide] = useState(gift?.hidden_from_recipient ?? true);
   const [asSecret, setAsSecret] = useState(gift?.show_as_secret ?? false);
   const [hidePrice, setHidePrice] = useState(gift?.secret_hides_cost ?? true);
@@ -75,6 +76,7 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
       hidden_from_recipient: isMe ? false : hide,
       show_as_secret: asSecret,
       secret_hides_cost: hidePrice,
+      private: priv,
       ...(personId === NEW ? { person_name: newName.trim() } : { person_id: Number(personId) }),
     };
 
@@ -97,6 +99,7 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
         setStatus("bought");
         setGiver("");
         setNotes("");
+        setPriv(false);
         setHide(true);
         setAsSecret(false);
         setHidePrice(true);
@@ -255,33 +258,43 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
         </label>
 
         <label className="check">
-          <input
-            type="checkbox"
-            checked={isMe ? false : hide}
-            disabled={isMe}
-            onChange={(e) => setHide(e.target.checked)}
-          />
-          <span>
-            {isMe ? "This is you, so it will be visible to you" : `Hide from ${hideName} if they have an account`}
-          </span>
+          <input type="checkbox" checked={priv} onChange={(e) => setPriv(e.target.checked)} />
+          <span>Only me — hide this from everyone else on the list</span>
         </label>
-        {!isMe && hide && (
-          <div className="check-sub">
+        <p className="check-help">Nobody else sees it or any trace of it in counts or totals.</p>
+
+        {!priv && (
+          <>
             <label className="check">
-              <input type="checkbox" checked={asSecret} onChange={(e) => setAsSecret(e.target.checked)} />
-              <span>Still count it for them as a secret gift</span>
+              <input
+                type="checkbox"
+                checked={isMe ? false : hide}
+                disabled={isMe}
+                onChange={(e) => setHide(e.target.checked)}
+              />
+              <span>
+                {isMe ? "This is you, so it will be visible to you" : `Hide from ${hideName} if they have an account`}
+              </span>
             </label>
-            <p className="check-help">They'll see "Secret gift" in their list instead of what it is.</p>
-            {asSecret && (
+            {!isMe && hide && (
               <div className="check-sub">
                 <label className="check">
-                  <input type="checkbox" checked={hidePrice} onChange={(e) => setHidePrice(e.target.checked)} />
-                  <span>Hide the price too</span>
+                  <input type="checkbox" checked={asSecret} onChange={(e) => setAsSecret(e.target.checked)} />
+                  <span>Still count it for them as a secret gift</span>
                 </label>
-                <p className="check-help">Counts as a gift for them, but adds nothing to the totals they see.</p>
+                <p className="check-help">They'll see "Secret gift" in their list instead of what it is.</p>
+                {asSecret && (
+                  <div className="check-sub">
+                    <label className="check">
+                      <input type="checkbox" checked={hidePrice} onChange={(e) => setHidePrice(e.target.checked)} />
+                      <span>Hide the price too</span>
+                    </label>
+                    <p className="check-help">Counts as a gift for them, but adds nothing to the totals they see.</p>
+                  </div>
+                )}
               </div>
             )}
-          </div>
+          </>
         )}
 
         {err && (

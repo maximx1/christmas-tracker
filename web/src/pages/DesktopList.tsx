@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Link, useLocation, useSearch } from "wouter";
-import { fmtMoney, plural, secrecyLabel, STATUSES, type Gift, type ListDetail, type Person } from "../api.ts";
+import { fmtMoney, plural, sameAsShared, secrecyLabel, STATUSES, type Gift, type ListDetail, type Person } from "../api.ts";
 import { useToast } from "../components/Toast.tsx";
 import { AddPerson } from "../components/AddPerson.tsx";
 import { GiftPrice } from "../components/GiftPrice.tsx";
@@ -114,7 +114,9 @@ export function DesktopList({ list, gifts, error, editable, sheetOpen, reload, o
   };
 
   const t = list.totals;
-  const showLock = selectedPerson ? !!selectedPerson.linked_user : list.people.some((p) => p.linked_user);
+  const showLock =
+    (selectedPerson ? !!selectedPerson.linked_user : list.people.some((p) => p.linked_user)) ||
+    gifts.some((g) => g.private && (selected === "all" || g.person_id === selected));
   const showPerson = selected === "all";
 
   const sortHead = (key: SortKey, label: string, cls?: string) => (
@@ -164,8 +166,13 @@ export function DesktopList({ list, gifts, error, editable, sheetOpen, reload, o
 
       <div className="dl-stats">
         <div className="stat">
-          <span className="stat-label">Total spent</span>
+          <span className="stat-label">Your total</span>
           <span className="stat-value stat-money">{fmtMoney(t.total)}</span>
+        </div>
+        <div className="stat" title="The same for every member of the list; never includes anything hidden from anyone">
+          <span className="stat-label">Everyone sees</span>
+          <span className="stat-value stat-money">{fmtMoney(t.shared.total)}</span>
+          <span className="stat-sub">{plural(t.shared.count, "gift")}</span>
         </div>
         <div className="stat">
           <span className="stat-label">Gifts</span>
@@ -288,7 +295,7 @@ export function DesktopList({ list, gifts, error, editable, sheetOpen, reload, o
                   {rows.map((g) => {
                     const person = peopleById.get(g.person_id);
                     const linked = person?.linked_user ?? null;
-                    const label = linked ? secrecyLabel(g, linked.display_name) : null;
+                    const label = secrecyLabel(g, linked?.display_name ?? null);
                     const canOpen = editable && !g.secret; // secret gifts (as seen by the recipient) are read-only
                     const activate = canOpen
                       ? {
@@ -375,6 +382,11 @@ function PersonPanel({ person: p, editable, onAdd }: { person: Person; editable:
               </>
             )}
           </p>
+          {!sameAsShared(p, p.shared) && (
+            <p className="muted dl-shared">
+              Everyone sees: {plural(p.shared.count, "gift")} · <span className="money">{fmtMoney(p.shared.total)}</span>
+            </p>
+          )}
           {p.linked_user && (
             <p className="muted dl-linked">
               <LockIcon size={13} /> Linked to {p.linked_user.display_name} — gifts hidden from them are not shown (secret ones show as "Secret gift").

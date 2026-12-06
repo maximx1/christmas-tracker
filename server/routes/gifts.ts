@@ -54,8 +54,8 @@ giftsRouter.post("/lists/:id/gifts", (req, res) => {
     );
     return run(
       `INSERT INTO gifts (list_id, person_id, description, cost_cents, quantity, status, giver, notes,
-                          hidden_from_recipient, show_as_secret, secret_hides_cost, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                          hidden_from_recipient, show_as_secret, secret_hides_cost, private_to, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ctx.listId,
       pid,
       fields.description!,
@@ -67,6 +67,7 @@ giftsRouter.post("/lists/:id/gifts", (req, res) => {
       sec.hidden ? 1 : 0,
       sec.showAsSecret ? 1 : 0,
       sec.secretHidesCost ? 1 : 0,
+      fields.private ? ctx.userId : null,
       ctx.userId,
     ).id;
   });
@@ -113,7 +114,7 @@ giftsRouter.patch("/lists/:id/gifts/:giftId", (req, res) => {
 
   run(
     `UPDATE gifts SET person_id = ?, description = ?, cost_cents = ?, quantity = ?, status = ?, giver = ?, notes = ?,
-            hidden_from_recipient = ?, show_as_secret = ?, secret_hides_cost = ?, updated_at = ? WHERE id = ? AND list_id = ?`,
+            hidden_from_recipient = ?, show_as_secret = ?, secret_hides_cost = ?, private_to = ?, updated_at = ? WHERE id = ? AND list_id = ?`,
     personId,
     fields.description ?? current.description,
     fields.cost_cents !== undefined ? fields.cost_cents : current.cost === null ? null : Math.round(current.cost * 100),
@@ -124,6 +125,7 @@ giftsRouter.patch("/lists/:id/gifts/:giftId", (req, res) => {
     sec.hidden ? 1 : 0,
     sec.showAsSecret ? 1 : 0,
     sec.secretHidesCost ? 1 : 0,
+    (fields.private ?? current.private) ? ctx.userId : null,
     nowIso(),
     id,
     ctx.listId,

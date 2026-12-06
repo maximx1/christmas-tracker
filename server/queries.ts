@@ -1,6 +1,6 @@
 // Shared read queries. Every gift read/aggregate here goes through the visibility helpers in access.ts.
 
-import { giftSql, giftSqlFor } from "./access.ts";
+import { giftSql, giftSqlFor, sharedSql } from "./access.ts";
 import type { ListCtx, Role } from "./access.ts";
 import { all, get } from "./db.ts";
 import { centsToDollars } from "./util.ts";
@@ -11,7 +11,14 @@ export interface Totals {
   tbd_count: number;
 }
 
+/** What every member of the list sees (identical for all of them); see sharedSql() in access.ts. */
+export interface Shared {
+  count: number;
+  total: number;
+}
+
 export interface PersonOut extends Totals {
+  shared: Shared;
   id: number;
   name: string;
   notes: string;
@@ -29,17 +36,22 @@ interface PersonRow {
   count: number;
   total_cents: number;
   tbd: number;
+  shared_count: number;
+  shared_cents: number;
 }
 
 /** People of the list with totals over the gifts visible to the caller. */
 export function peopleWithTotals(ctx: ListCtx, onlyPersonId?: number): PersonOut[] {
   const sql = giftSqlFor(ctx);
+  const sh = sharedSql("sg");
   const rows = all<PersonRow>(
     `SELECT p.id, p.name, p.notes, p.sort_order,
             u.id AS uid, u.display_name AS udn,
             COALESCE(SUM(${sql.count}), 0) AS count,
             COALESCE(SUM(${sql.money}), 0) AS total_cents,
-            COALESCE(SUM(${sql.tbd}), 0)   AS tbd
+            COALESCE(SUM(${sql.tbd}), 0)   AS tbd,
+            (SELECT COALESCE(SUM(${sh.count}), 0) FROM gifts sg WHERE sg.person_id = p.id) AS shared_count,
+            (SELECT COALESCE(SUM(${sh.money}), 0) FROM gifts sg WHERE sg.person_id = p.id) AS shared_cents
        FROM people p
        LEFT JOIN list_members m ON m.list_id = p.list_id AND m.person_id = p.id
        LEFT JOIN users u ON u.id = m.user_id
@@ -58,19 +70,24 @@ export function peopleWithTotals(ctx: ListCtx, onlyPersonId?: number): PersonOut
     count: r.count,
     total: r.total_cents / 100,
     tbd_count: r.tbd,
+    shared: { count: r.shared_count, total: r.shared_cents / 100 },
   }));
 }
 
-export function sumTotals(people: PersonOut[]): Totals & { people: number } {
+export function sumTotals(people: PersonOut[]): Totals & { people: number; shared: Shared } {
   let cents = 0;
   let count = 0;
   let tbd = 0;
+  let sharedCents = 0;
+  let sharedCount = 0;
   for (const p of people) {
     cents += Math.round(p.total * 100);
     count += p.count;
     tbd += p.tbd_count;
+    sharedCents += Math.round(p.shared.total * 100);
+    sharedCount += p.shared.count;
   }
-  return { people: people.length, count, total: cents / 100, tbd_count: tbd };
+  return { people: people.length, count, total: cents / 100, tbd_count: tbd, shared: { count: sharedCount, total: sharedCents / 100 } };
 }
 
 // ---- list summaries (GET /lists, POST /lists, PATCH /lists/:id) -------------------
@@ -81,7 +98,7 @@ export interface ListSummary {
   year: number | null;
   role: Role;
   my_person_id: number | null;
-  totals: { people: number; count: number; total: number; tbd_count: number };
+  totals: { people: number; count: number; total: number; tbd_count: number; shared: Shared };
 }
 
 interface SummaryRow {
@@ -94,17 +111,22 @@ interface SummaryRow {
   count: number;
   total_cents: number;
   tbd: number;
+  shared_count: number;
+  shared_cents: number;
 }
 
 /** The caller's lists with totals. Visibility is evaluated against the caller's own person_id on each list (m.person_id). */
 export function listSummaries(userId: number, onlyListId?: number | null): ListSummary[] {
-  const sql = giftSql("g", "m.person_id");
+  const sql = giftSql("g", "m.person_id", "m.user_id");
+  const sh = sharedSql("g");
   const rows = all<SummaryRow>(
     `SELECT l.id, l.name, l.year, m.role, m.person_id AS my_person_id,
             (SELECT COUNT(*) FROM people p WHERE p.list_id = l.id) AS people,
             (SELECT COALESCE(SUM(${sql.count}), 0) FROM gifts g WHERE g.list_id = l.id AND ${sql.visible}) AS count,
             (SELECT COALESCE(SUM(${sql.money}), 0) FROM gifts g WHERE g.list_id = l.id AND ${sql.visible}) AS total_cents,
-            (SELECT COALESCE(SUM(${sql.tbd}), 0)   FROM gifts g WHERE g.list_id = l.id AND ${sql.visible}) AS tbd
+            (SELECT COALESCE(SUM(${sql.tbd}), 0)   FROM gifts g WHERE g.list_id = l.id AND ${sql.visible}) AS tbd,
+            (SELECT COALESCE(SUM(${sh.count}), 0) FROM gifts g WHERE g.list_id = l.id) AS shared_count,
+            (SELECT COALESCE(SUM(${sh.money}), 0) FROM gifts g WHERE g.list_id = l.id) AS shared_cents
        FROM lists l
        JOIN list_members m ON m.list_id = l.id AND m.user_id = ?
       ${onlyListId == null ? "" : "WHERE l.id = ?"}
@@ -117,7 +139,13 @@ export function listSummaries(userId: number, onlyListId?: number | null): ListS
     year: r.year,
     role: r.role,
     my_person_id: r.my_person_id,
-    totals: { people: r.people, count: r.count, total: r.total_cents / 100, tbd_count: r.tbd },
+    totals: {
+      people: r.people,
+      count: r.count,
+      total: r.total_cents / 100,
+      tbd_count: r.tbd,
+      shared: { count: r.shared_count, total: r.shared_cents / 100 },
+    },
   }));
 }
 
@@ -139,6 +167,8 @@ export interface GiftOut {
   hidden_from_recipient: boolean;
   show_as_secret: boolean;
   secret_hides_cost: boolean;
+  /** "Only me": visible only to the caller (true only ever appears for the owner); the three flags above are ignored while private */
+  private: boolean;
   /** true when the caller is the recipient and sees a redacted "Secret gift" */
   secret: boolean;
   /** true when the cost was withheld from the caller (secret gift with its price hidden) */
@@ -161,6 +191,7 @@ interface GiftRow {
   hidden_from_recipient: number;
   show_as_secret: number;
   secret_hides_cost: number;
+  is_private: number;
   secret_to_me: number;
   created_by: number | null;
   creator_name: string | null;
@@ -188,6 +219,7 @@ function giftFromRow(r: GiftRow): GiftOut {
     hidden_from_recipient: r.hidden_from_recipient === 1,
     show_as_secret: r.show_as_secret === 1,
     secret_hides_cost: r.secret_hides_cost === 1,
+    private: r.is_private === 1,
     secret,
     cost_hidden: costHidden,
     created_by: secret || r.created_by === null ? null : { id: r.created_by, display_name: r.creator_name ?? "" },
@@ -199,6 +231,7 @@ function giftFromRow(r: GiftRow): GiftOut {
 function giftSelect(ctx: ListCtx): string {
   return `SELECT g.id, g.person_id, p.name AS person_name, g.description, g.cost_cents, g.quantity,
        g.status, g.giver, g.notes, g.hidden_from_recipient, g.show_as_secret, g.secret_hides_cost,
+       CASE WHEN ${giftSqlFor(ctx).isPrivate} THEN 1 ELSE 0 END AS is_private,
        CASE WHEN ${giftSqlFor(ctx).secret} THEN 1 ELSE 0 END AS secret_to_me,
        g.created_by, u.display_name AS creator_name, g.created_at, g.updated_at
   FROM gifts g

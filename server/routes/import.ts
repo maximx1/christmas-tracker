@@ -103,7 +103,7 @@ importRouter.post("/lists/:id/import", (req, res) => {
 
     for (const p of people) ensurePerson(p.name, p.notes);
 
-    // duplicate detection only looks at gifts the caller sees unredacted (never a secret gift of their own)
+    // duplicate detection only looks at gifts the caller sees unredacted (never a secret gift of their own, nor someone else's private gift)
     const seen = new Set<string>();
     if (!allowDuplicates) {
       const existing = all<{ person_id: number; description: string; cost_cents: number | null; giver: string }>(
@@ -135,8 +135,8 @@ importRouter.post("/lists/:id/import", (req, res) => {
       );
       run(
         `INSERT INTO gifts (list_id, person_id, description, cost_cents, quantity, status, giver, notes,
-                            hidden_from_recipient, show_as_secret, secret_hides_cost, created_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+                            hidden_from_recipient, show_as_secret, secret_hides_cost, private_to, created_by)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         ctx.listId,
         personId,
         f.description!,
@@ -148,6 +148,7 @@ importRouter.post("/lists/:id/import", (req, res) => {
         sec.hidden ? 1 : 0,
         sec.showAsSecret ? 1 : 0,
         sec.secretHidesCost ? 1 : 0,
+        f.private ? ctx.userId : null,
         ctx.userId,
       );
       createdCount++;

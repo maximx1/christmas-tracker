@@ -17,8 +17,14 @@ export interface Totals {
   total: number;
   tbd_count: number;
 }
+/** What every member of the list sees (identical for all of them; never reveals anything hidden). */
+export interface Shared {
+  count: number;
+  total: number;
+}
 export interface ListTotals extends Totals {
   people: number;
+  shared: Shared;
 }
 
 export interface ListSummary {
@@ -31,6 +37,7 @@ export interface ListSummary {
 }
 
 export interface Person extends Totals {
+  shared: Shared;
   id: number;
   name: string;
   notes: string;
@@ -72,6 +79,8 @@ export interface Gift {
   hidden_from_recipient: boolean;
   show_as_secret: boolean;
   secret_hides_cost: boolean;
+  /** "Only me": only you can see this gift (the three flags above are ignored while it is private). */
+  private: boolean;
   /** You are the recipient and this is a redacted "Secret gift" (read-only). */
   secret: boolean;
   /** The price was withheld from you (secret gift with its price hidden). */
@@ -93,6 +102,7 @@ export interface GiftInput {
   hidden_from_recipient?: boolean;
   show_as_secret?: boolean;
   secret_hides_cost?: boolean;
+  private?: boolean;
 }
 
 export interface ApiToken {
@@ -244,9 +254,15 @@ export function fmtMoney(n: number | null | undefined): string {
   return n == null ? "TBD" : moneyFmt.format(n);
 }
 
-/** How a gift is kept from its (linked) recipient, for everyone else's eyes; null when it isn't. */
-export function secrecyLabel(g: Gift, name: string): string | null {
-  if (!g.hidden_from_recipient) return null;
+/** True when the caller's own totals match what everyone sees. */
+export function sameAsShared(t: Totals, s: Shared): boolean {
+  return t.count === s.count && Math.round(t.total * 100) === Math.round(s.total * 100);
+}
+
+/** How a gift is kept from others: "Only you" for a private gift, else how it is kept from its (linked) recipient (`name`); null when it isn't. */
+export function secrecyLabel(g: Gift, name: string | null): string | null {
+  if (g.private) return "Only you";
+  if (name === null || !g.hidden_from_recipient) return null;
   if (!g.show_as_secret) return `Hidden from ${name}`;
   return g.secret_hides_cost ? `Secret to ${name}` : `Secret to ${name} (price shown)`;
 }

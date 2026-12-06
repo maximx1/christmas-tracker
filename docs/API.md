@@ -38,6 +38,17 @@ A secret gift is redacted on the server for the recipient: `description` is `"Se
 If `hidden_from_recipient` is `false`, `show_as_secret` and `secret_hides_cost` are stored as `false` / `true`.
 Gifts you create for your own linked person are always created with `hidden_from_recipient: false`. Non-members get `404` for anything on a list.
 
+**Only me.** A gift with `private: true` ("Only me", default `false`) is visible **only** to the account that set it (the caller who created
+it, or who PATCHed `private` to `true`). To everyone else it does not exist: it is missing from gift lists, counts, totals and no-price counts,
+`GET`/`PATCH`/`DELETE` on it return `404`, and import duplicate detection ignores it. Its owner sees it unredacted with `private: true`, even if
+they are also its recipient; `hidden_from_recipient`, `show_as_secret` and `secret_hides_cost` are stored as sent but ignored while it is private.
+`PATCH {"private": false}` makes it visible to the list again. `private` is only ever `true` in responses for its owner.
+
+**Everyone sees.** Every total above is your own view. Each person, the list `totals` and each `/lists` entry's `totals` also carry
+`shared: {count, total}`: what is counted for *every* member whatever their hidden/secret/private rules (private gifts count for nobody,
+gifts hidden from a person with a linked account count for nobody, secret gifts with a hidden price add only their count). It is
+identical in every member's response and never reveals anything, so it is the number to quote when comparing notes.
+
 ## Authentication
 
 Send `Authorization: Bearer <token>` on every request.
@@ -105,7 +116,7 @@ curl -s "${H[@]}" -X DELETE $BASE_URL/api/v1/tokens/3         # revoke
 ### Lists
 
 ```sh
-# all my lists with totals (people, count, total, tbd_count)
+# all my lists with totals (people, count, total, tbd_count, shared)
 curl -s "${H[@]}" $BASE_URL/api/v1/lists
 # create (you become owner). year is optional
 curl -s "${H[@]}" -X POST $BASE_URL/api/v1/lists -d '{"name":"Christmas 2026","year":2026}'
@@ -121,8 +132,8 @@ curl -s "${H[@]}" -X DELETE $BASE_URL/api/v1/lists/1
 ```json
 {"id":1,"name":"Christmas 2026","year":2026,"role":"editor","my_person_id":3,
  "people":[{"id":3,"name":"Ava","notes":"","sort_order":0,"linked_user":{"id":2,"display_name":"Ava"},
-            "count":6,"total":110.0,"tbd_count":1}],
- "totals":{"people":17,"count":23,"total":755.0,"tbd_count":2}}
+            "count":6,"total":110.0,"tbd_count":1,"shared":{"count":6,"total":110.0}}],
+ "totals":{"people":17,"count":23,"total":755.0,"tbd_count":2,"shared":{"count":21,"total":700.0}}}
 ```
 
 Totals only include gifts visible to you (secret gifts follow the rules above): `count` = sum of quantities,
@@ -158,7 +169,7 @@ A gift looks like:
 ```json
 {"id":9,"person_id":3,"person_name":"Ava","description":"Lego kit","cost":15.0,"line_total":30.0,"quantity":2,
  "status":"bought","giver":"","notes":"","hidden_from_recipient":true,"show_as_secret":false,"secret_hides_cost":true,
- "secret":false,"cost_hidden":false,
+ "private":false,"secret":false,"cost_hidden":false,
  "created_by":{"id":1,"display_name":"Alex"},"created_at":"...","updated_at":"..."}
 ```
 
@@ -178,7 +189,8 @@ curl -s "${H[@]}" -X DELETE $BASE_URL/api/v1/lists/1/gifts/9
 Writable fields: `person_id`/`person_name` (create only; `person_id` also on PATCH), `description` (required, max 200),
 `cost` (dollars **per item** or null, default null), `quantity` (integer >= 1, default 1), `status` (default `bought`),
 `giver` (free text, max 500, e.g. "Santa", "Grandma (handmade)"), `notes` (max 500), `hidden_from_recipient` (default `true`),
-`show_as_secret` (default `false`), `secret_hides_cost` (default `true`). `line_total`, `secret` and `cost_hidden` are read-only.
+`show_as_secret` (default `false`), `secret_hides_cost` (default `true`), `private` (default `false`; "Only me", see above).
+`line_total`, `secret` and `cost_hidden` are read-only.
 
 ### Bulk import (editor+): for LLM bots and spreadsheets
 

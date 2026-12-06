@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "wouter";
-import { api, canEdit, fmtMoney, plural, secrecyLabel, type Gift, type ListDetail, type Person } from "../api.ts";
+import { api, canEdit, fmtMoney, plural, sameAsShared, secrecyLabel, type Gift, type ListDetail, type Person } from "../api.ts";
 import { DESKTOP_QUERY, useFetch, useMediaQuery } from "../hooks.ts";
 import { useToast } from "../components/Toast.tsx";
 import { GiftSheet } from "../components/GiftSheet.tsx";
@@ -161,18 +161,30 @@ export function ListView({ id }: { id: number }) {
 
 function Summary({ list }: { list: ListDetail }) {
   const t = list.totals;
+  const s = t.shared;
   return (
-    <p className="summary">
-      {plural(t.count, "gift")} · <span className="money">{fmtMoney(t.total)}</span>
-      {t.tbd_count > 0 && (
-        <>
-          {" "}
-          <span className="warn" title="Gifts with no price yet">
-            <WarnIcon size={13} /> {t.tbd_count} without a price
-          </span>
-        </>
-      )}
-    </p>
+    <>
+      <p className="summary">
+        {plural(t.count, "gift")} · <span className="money">{fmtMoney(t.total)}</span>
+        {t.tbd_count > 0 && (
+          <>
+            {" "}
+            <span className="warn" title="Gifts with no price yet">
+              <WarnIcon size={13} /> {t.tbd_count} without a price
+            </span>
+          </>
+        )}
+      </p>
+      <p className="summary shared-line">
+        {sameAsShared(t, s) ? (
+          "Everyone sees the same totals"
+        ) : (
+          <>
+            Everyone sees: {plural(s.count, "gift")} · <span className="money">{fmtMoney(s.total)}</span>
+          </>
+        )}
+      </p>
+    </>
   );
 }
 
@@ -232,7 +244,7 @@ function PersonCard({ person: p, gifts, isMe, expanded, editable, onToggle, onAd
 }
 
 function GiftRow({ gift: g, person, editable, onEdit }: { gift: Gift; person: Person; editable: boolean; onEdit: () => void }) {
-  const label = person.linked_user ? secrecyLabel(g, person.linked_user.display_name) : null;
+  const label = secrecyLabel(g, person.linked_user?.display_name ?? null);
   const inner = (
     <>
       <div className="gift-main">

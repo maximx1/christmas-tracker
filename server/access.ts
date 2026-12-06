@@ -22,11 +22,15 @@ export interface ListCtx {
 
 /**
  * The gift privacy rules as SQL fragments, for gift row `g` (an alias) and a caller whose linked person is
- * `me` (an SQL expression: a literal from personIdSql(), or a column like m.person_id). `IS` is used so a
+ * `me` (an SQL expression: a literal from personIdSql(), or a column like m.person_id) and whose user id is
+ * `uid` (an SQL expression: a literal from userIdSql(), or a column like m.user_id). `IS` is used so a
  * caller with no linked person (NULL) is nobody's recipient and sees everything.
  *
- *   forMe     = hidden_from_recipient = 1 AND person_id IS me          (the caller is the gift's recipient)
- *   visible   = NOT (forMe AND show_as_secret = 0)                      (hidden mode: invisible to the recipient)
+ *   mine      = private_to IS NULL OR private_to = uid                  ("Only me" gifts exist only for their owner)
+ *   forMe     = private_to IS NULL AND hidden_from_recipient = 1 AND person_id IS me
+ *                                                                        (the caller is the gift's recipient; the
+ *                                                                         secrecy flags never apply to a private gift)
+ *   visible   = mine AND NOT (forMe AND show_as_secret = 0)             (hidden mode: invisible to the recipient)
  *   secret    = forMe AND show_as_secret = 1                            (the recipient sees a redacted "Secret gift")
  *   hidesCost = secret AND secret_hides_cost = 1                        (...and its price is hidden from them)
  *
@@ -39,6 +43,8 @@ export interface GiftSql {
   visible: string;
   secret: string;
   hidesCost: string;
+  /** true for a gift marked "Only me" (only ever visible to its owner) */
+  isPrivate: string;
   /** visible and not redacted: gifts the caller sees exactly as stored */
   plain: string;
   count: string;
@@ -46,19 +52,46 @@ export interface GiftSql {
   tbd: string;
 }
 
-export function giftSql(giftAlias: string, me: string): GiftSql {
+export function giftSql(giftAlias: string, me: string, uid: string): GiftSql {
   const g = giftAlias;
-  const forMe = `(${g}.hidden_from_recipient = 1 AND ${g}.person_id IS ${me})`;
+  const mine = `(${g}.private_to IS NULL OR ${g}.private_to = ${uid})`;
+  const forMe = `(${g}.private_to IS NULL AND ${g}.hidden_from_recipient = 1 AND ${g}.person_id IS ${me})`;
   const secret = `(${forMe} AND ${g}.show_as_secret = 1)`;
   const hidesCost = `(${secret} AND ${g}.secret_hides_cost = 1)`;
   return {
-    visible: `NOT (${forMe} AND ${g}.show_as_secret = 0)`,
+    visible: `(${mine} AND NOT (${forMe} AND ${g}.show_as_secret = 0))`,
     secret,
     hidesCost,
-    plain: `NOT ${forMe}`,
+    isPrivate: `(${g}.private_to IS NOT NULL)`,
+    plain: `(${mine} AND NOT ${forMe})`,
     count: `${g}.quantity`,
     money: `CASE WHEN ${hidesCost} THEN 0 ELSE ${g}.cost_cents * ${g}.quantity END`,
     tbd: `CASE WHEN ${g}.id IS NOT NULL AND ${g}.cost_cents IS NULL AND NOT ${hidesCost} THEN 1 ELSE 0 END`,
+  };
+}
+
+/**
+ * What EVERY member of the list sees, whoever they are: per gift, the minimum it contributes to any member's
+ * numbers. Gift row `g`; "linked" = the gift's person has an account linked on this list. A gift hidden from a
+ * person with no linked account is hidden from nobody, so it counts. Private gifts count for nobody.
+ *
+ *   count = quantity       when shared-visible, else 0
+ *   money = cost * quantity when shared-visible, the cost is known and it is not (secret AND price hidden), else 0
+ */
+export interface SharedSql {
+  count: string;
+  money: string;
+}
+
+export function sharedSql(giftAlias: string): SharedSql {
+  const g = giftAlias;
+  const linked = `EXISTS (SELECT 1 FROM list_members lm WHERE lm.list_id = ${g}.list_id AND lm.person_id = ${g}.person_id)`;
+  const hiddenFromLinked = `(${g}.hidden_from_recipient = 1 AND ${linked})`;
+  const visible = `(${g}.private_to IS NULL AND NOT (${hiddenFromLinked} AND ${g}.show_as_secret = 0))`;
+  const priceHidden = `(${hiddenFromLinked} AND ${g}.show_as_secret = 1 AND ${g}.secret_hides_cost = 1)`;
+  return {
+    count: `CASE WHEN ${visible} THEN ${g}.quantity ELSE 0 END`,
+    money: `CASE WHEN ${visible} AND ${g}.cost_cents IS NOT NULL AND NOT ${priceHidden} THEN ${g}.cost_cents * ${g}.quantity ELSE 0 END`,
   };
 }
 
@@ -67,9 +100,14 @@ export function personIdSql(personId: number | null): string {
   return personId === null ? "NULL" : String(Math.trunc(personId));
 }
 
+/** Safe SQL literal for a user id (always an integer from our own DB). */
+export function userIdSql(userId: number): string {
+  return String(Math.trunc(userId));
+}
+
 /** Privacy fragments for the calling member of a list. */
 export function giftSqlFor(ctx: ListCtx, giftAlias = "g"): GiftSql {
-  return giftSql(giftAlias, personIdSql(ctx.personId));
+  return giftSql(giftAlias, personIdSql(ctx.personId), userIdSql(ctx.userId));
 }
 
 /** Visibility fragment for the calling member of a list. */

@@ -21,6 +21,12 @@ async function register(name: string): Promise<{ token: string; id: number; user
   return { token: r.json.token, id: r.json.user.id, username };
 }
 
+// own-view totals without the `shared` part (that one is checked separately below)
+const tot = (t: any) => {
+  const { shared: _shared, ...rest } = t;
+  return rest;
+};
+
 const A = await register("A");
 const B = await register("B");
 const C = await register("C");
@@ -42,14 +48,14 @@ await call(A.token, "POST", `${L}/gifts`, { person_name: "BEA", description: "Op
 for (const who of [A, C]) {
   assert.equal((await call(who.token, "GET", `${L}/gifts`, undefined, 200)).json.length, 2);
   const d = (await call(who.token, "GET", L, undefined, 200)).json;
-  assert.deepEqual(d.totals, { people: 1, count: 2, total: 40, tbd_count: 1 });
+  assert.deepEqual(tot(d.totals), { people: 1, count: 2, total: 40, tbd_count: 1 });
   const s = (await call(who.token, "GET", "/lists", undefined, 200)).json[0];
-  assert.deepEqual(s.totals, { people: 1, count: 2, total: 40, tbd_count: 1 });
+  assert.deepEqual(tot(s.totals), { people: 1, count: 2, total: 40, tbd_count: 1 });
 }
 // B is Bea: sees only the non-hidden gift, and totals exclude the hidden one
 assert.equal((await call(B.token, "GET", `${L}/gifts`, undefined, 200)).json.length, 1);
-assert.deepEqual((await call(B.token, "GET", L, undefined, 200)).json.totals, { people: 1, count: 1, total: 0, tbd_count: 1 });
-assert.deepEqual((await call(B.token, "GET", "/lists", undefined, 200)).json[0].totals, { people: 1, count: 1, total: 0, tbd_count: 1 });
+assert.deepEqual(tot((await call(B.token, "GET", L, undefined, 200)).json.totals), { people: 1, count: 1, total: 0, tbd_count: 1 });
+assert.deepEqual(tot((await call(B.token, "GET", "/lists", undefined, 200)).json[0].totals), { people: 1, count: 1, total: 0, tbd_count: 1 });
 assert.equal((await call(B.token, "GET", `${L}/people`, undefined, 200)).json[0].count, 1);
 for (const m of ["GET", "PATCH", "DELETE"]) await call(B.token, m, `${L}/gifts/${hidden.id}`, m === "PATCH" ? { notes: "x" } : undefined, 404);
 // a gift B makes for Bea is forced visible
@@ -94,8 +100,8 @@ assert.equal(mine.hidden_from_recipient, false);
   assert.equal(aSecret.created_by.id, A.id);
   assert.equal(aGifts.find((g: any) => g.id === secretShownNoCost.id).line_total, null);
   const aTotals = { people: 1, count: 10, total: 82, tbd_count: 2 };
-  assert.deepEqual((await call(A.token, "GET", P, undefined, 200)).json.totals, aTotals);
-  assert.deepEqual((await call(A.token, "GET", "/lists", undefined, 200)).json.find((l: any) => l.id === S.id).totals, aTotals);
+  assert.deepEqual(tot((await call(A.token, "GET", P, undefined, 200)).json.totals), aTotals);
+  assert.deepEqual(tot((await call(A.token, "GET", "/lists", undefined, 200)).json.find((l: any) => l.id === S.id).totals), aTotals);
 
   // B (the recipient): the hidden gift is invisible, secret gifts are redacted
   const bGifts = (await call(B.token, "GET", `${P}/gifts`, undefined, 200)).json;
@@ -137,8 +143,8 @@ assert.equal(mine.hidden_from_recipient, false);
 
   // totals for B: secret+price hidden adds count only (and no tbd); secret+price shown counts like a normal gift
   const bTotals = { people: 1, count: 9, total: 12, tbd_count: 1 };
-  assert.deepEqual((await call(B.token, "GET", P, undefined, 200)).json.totals, bTotals);
-  assert.deepEqual((await call(B.token, "GET", "/lists", undefined, 200)).json.find((l: any) => l.id === S.id).totals, bTotals);
+  assert.deepEqual(tot((await call(B.token, "GET", P, undefined, 200)).json.totals), bTotals);
+  assert.deepEqual(tot((await call(B.token, "GET", "/lists", undefined, 200)).json.find((l: any) => l.id === S.id).totals), bTotals);
   const bPerson = (await call(B.token, "GET", `${P}/people`, undefined, 200)).json[0];
   assert.deepEqual({ count: bPerson.count, total: bPerson.total, tbd_count: bPerson.tbd_count }, { count: 9, total: 12, tbd_count: 1 });
 
@@ -165,6 +171,120 @@ assert.equal(mine.hidden_from_recipient, false);
   const calGift = (await call(A.token, "GET", `${P}/gifts?person_id=${calId}`, undefined, 200)).json[0];
   assert.equal(calGift.show_as_secret, true);
   assert.equal(calGift.line_total, 6);
+}
+
+// "Only me" gifts, and the shared ("Everyone sees") totals that are the same for every member
+{
+  const S = (await call(A.token, "POST", "/lists", { name: "Private" }, 201)).json;
+  const P = `/lists/${S.id}`;
+  const pbea = (await call(A.token, "POST", `${P}/people`, { name: "Bea" }, 201)).json;
+  const pcal = (await call(A.token, "POST", `${P}/people`, { name: "Cal" }, 201)).json;
+  await call(A.token, "POST", `${P}/members`, { username: B.username, role: "editor", person_id: pbea.id }, 201);
+  await call(A.token, "POST", `${P}/members`, { username: C.username, role: "viewer" }, 201);
+  const make = async (who: { token: string }, body: object) => (await call(who.token, "POST", `${P}/gifts`, body, 201)).json;
+
+  // mix (all by A): plain, hidden-from-linked, secret+price hidden, secret+price shown, hidden-from-unlinked
+  await make(A, { person_id: pbea.id, description: "Plain Bea", cost: 10, quantity: 2, hidden_from_recipient: false }); //          shared 2 / $20
+  await make(A, { person_id: pbea.id, description: "Hidden Bea", cost: 7 }); //                                                   shared 0
+  await make(A, { person_id: pbea.id, description: "Secret nopr", cost: 20, quantity: 3, show_as_secret: true }); //              shared 3 / $0
+  await make(A, { person_id: pbea.id, description: "Secret price", cost: 5, quantity: 2, show_as_secret: true, secret_hides_cost: false }); // shared 2 / $10
+  await make(A, { person_id: pcal.id, description: "Hidden Cal", cost: 30 }); //                                                  shared 1 / $30 (Cal has no account)
+  await make(A, { person_id: pcal.id, description: "Plain Cal nocost", cost: null, hidden_from_recipient: false }); //             shared 1 / $0
+  // private gifts: for a linked and an unlinked person (the secrecy flags are ignored while private)
+  const privBea = await make(A, { person_id: pbea.id, description: "Mine Bea", cost: 100, quantity: 2, private: true });
+  const privCal = await make(A, { person_id: pcal.id, description: "Mine Cal", cost: null, private: true, hidden_from_recipient: false });
+  assert.equal(privBea.private, true);
+  assert.equal(privBea.description, "Mine Bea");
+  assert.equal(privBea.secret, false);
+  assert.equal(privBea.hidden_from_recipient, true); // stored unchanged, but ignored
+  assert.equal(privBea.line_total, 200);
+  assert.equal(privCal.private, true);
+
+  const shared = { count: 9, total: 60 };
+  // A (owner): sees everything, 6 normal + 2 private
+  const aGifts = (await call(A.token, "GET", `${P}/gifts`, undefined, 200)).json;
+  assert.equal(aGifts.length, 8);
+  assert.equal(aGifts.filter((g: any) => g.private).length, 2);
+  assert.deepEqual(tot((await call(A.token, "GET", P, undefined, 200)).json.totals), { people: 2, count: 13, total: 327, tbd_count: 2 });
+  // B (Bea): sees plain, secret x2 (redacted), not hidden/private-of-A
+  const bGifts = (await call(B.token, "GET", `${P}/gifts`, undefined, 200)).json;
+  assert.equal(bGifts.length, 5); // plain bea, 2 secrets, 2 cal gifts
+  assert.ok(!JSON.stringify(bGifts).includes("Mine"));
+  assert.ok(bGifts.every((g: any) => g.private === false));
+  // C (viewer, unlinked): everything except A's private gifts
+  const cGifts = (await call(C.token, "GET", `${P}/gifts`, undefined, 200)).json;
+  assert.equal(cGifts.length, 6);
+  assert.ok(!JSON.stringify(cGifts).includes("Mine"));
+  assert.ok(cGifts.every((g: any) => g.private === false));
+  for (const who of [B, C]) {
+    for (const id of [privBea.id, privCal.id]) {
+      await call(who.token, "GET", `${P}/gifts/${id}`, undefined, 404);
+      await call(who.token, "PATCH", `${P}/gifts/${id}`, { notes: "x" }, who === B ? 404 : 403);
+      await call(who.token, "DELETE", `${P}/gifts/${id}`, undefined, who === B ? 404 : 403);
+    }
+  }
+  // C is a viewer: counts are everything but A's private gifts: 2+1+3+2+1+1 = 10 gifts, $20+7+60+10+30 = $127, 1 tbd
+  const cView = { people: 2, count: 10, total: 127, tbd_count: 1 };
+  assert.deepEqual(tot((await call(C.token, "GET", P, undefined, 200)).json.totals), cView);
+  assert.deepEqual(tot((await call(C.token, "GET", "/lists", undefined, 200)).json.find((l: any) => l.id === S.id).totals), cView);
+  assert.deepEqual((await call(C.token, "GET", `${P}/people`, undefined, 200)).json.map((x: any) => [x.name, x.count, x.total, x.tbd_count]), [["Bea", 8, 97, 0], ["Cal", 2, 30, 1]]);
+  // B (Bea): hidden gift invisible; secrets redacted (price-hidden adds count only): plain 2/$20, secret nopr 3/$0, secret price 2/$10, Cal 1/$30 + 1 tbd
+  const bView = { people: 2, count: 9, total: 60, tbd_count: 1 };
+  assert.deepEqual(tot((await call(B.token, "GET", P, undefined, 200)).json.totals), bView);
+  assert.deepEqual(tot((await call(B.token, "GET", "/lists", undefined, 200)).json.find((l: any) => l.id === S.id).totals), bView);
+
+  // shared totals: identical for everybody, and equal to the hand-computed value
+  const sharedOf = async (who: { token: string }) => {
+    const d = (await call(who.token, "GET", P, undefined, 200)).json;
+    const lst = (await call(who.token, "GET", "/lists", undefined, 200)).json.find((l: any) => l.id === S.id);
+    const people = (await call(who.token, "GET", `${P}/people`, undefined, 200)).json;
+    assert.deepEqual(d.people.map((x: any) => x.shared), people.map((x: any) => x.shared));
+    assert.deepEqual(lst.totals.shared, d.totals.shared);
+    return { totals: d.totals.shared, people: d.people.map((x: any) => [x.name, x.shared]) };
+  };
+  const sa = await sharedOf(A);
+  assert.deepEqual(sa.totals, shared);
+  assert.deepEqual(sa.people, [["Bea", { count: 7, total: 30 }], ["Cal", { count: 2, total: 30 }]]);
+  assert.deepEqual(await sharedOf(B), sa);
+  assert.deepEqual(await sharedOf(C), sa);
+
+  // B can make his own private gift: only B sees it, and it changes nobody's shared numbers
+  const bPriv = await make(B, { person_id: pcal.id, description: "B only", cost: 9, private: true });
+  assert.equal(bPriv.private, true);
+  await call(A.token, "GET", `${P}/gifts/${bPriv.id}`, undefined, 404);
+  assert.ok(!JSON.stringify((await call(A.token, "GET", `${P}/gifts`, undefined, 200)).json).includes("B only"));
+  assert.equal((await call(B.token, "GET", `${P}/gifts`, undefined, 200)).json.length, 6);
+  assert.equal((await call(A.token, "GET", `${P}/gifts`, undefined, 200)).json.length, 8);
+  assert.deepEqual((await call(A.token, "GET", `${P}/people`, undefined, 200)).json.map((x: any) => x.count), [10, 3]);
+  assert.deepEqual(await sharedOf(A), sa);
+  assert.deepEqual(await sharedOf(C), sa);
+
+  // PATCH private true -> false makes it visible to others again (and the shared numbers follow); false -> true hides it
+  const shown = (await call(A.token, "PATCH", `${P}/gifts/${privCal.id}`, { private: false }, 200)).json;
+  assert.equal(shown.private, false);
+  assert.equal((await call(C.token, "GET", `${P}/gifts/${privCal.id}`, undefined, 200)).json.description, "Mine Cal");
+  assert.deepEqual((await sharedOf(C)).totals, { count: 10, total: 60 });
+  assert.equal((await call(A.token, "PATCH", `${P}/gifts/${privCal.id}`, { private: true }, 200)).json.private, true);
+  await call(C.token, "GET", `${P}/gifts/${privCal.id}`, undefined, 404);
+  assert.deepEqual((await sharedOf(C)).totals, shared);
+
+  // a private gift for yourself (B is Bea) is shown to you, and nobody else, not even the list owner
+  const mineB = await make(B, { person_id: pbea.id, description: "Bea's own", cost: 1, private: true });
+  assert.equal((await call(B.token, "GET", `${P}/gifts/${mineB.id}`, undefined, 200)).json.description, "Bea's own");
+  // A (owner) cannot see it either
+  await call(A.token, "GET", `${P}/gifts/${mineB.id}`, undefined, 404);
+
+  // import: "private": true is private to the importer, and other people's private gifts are ignored by duplicate detection
+  const item = { person: "Cal", description: "Imported private", cost: 4, private: true };
+  assert.equal((await call(B.token, "POST", `${P}/import`, { gifts: [item] }, 200)).json.gifts_created, 1);
+  assert.equal((await call(B.token, "POST", `${P}/import`, { gifts: [item] }, 200)).json.gifts_created, 0); // B sees its own: duplicate
+  assert.equal((await call(A.token, "POST", `${P}/import`, { gifts: [{ ...item, private: false }] }, 200)).json.gifts_created, 1); // A can't see B's
+  const aAfter = (await call(A.token, "GET", `${P}/gifts?person_id=${pcal.id}`, undefined, 200)).json.filter((g: any) => g.description === "Imported private");
+  assert.equal(aAfter.length, 1);
+  assert.equal(aAfter[0].private, false);
+  const bAfter = (await call(B.token, "GET", `${P}/gifts?person_id=${pcal.id}`, undefined, 200)).json.filter((g: any) => g.description === "Imported private");
+  assert.deepEqual(bAfter.map((g: any) => g.private).sort(), [false, true]);
+  await call(A.token, "POST", `${P}/gifts`, { person_id: pcal.id, description: "bad", private: "yes" }, 400);
 }
 
 // roles and non-members

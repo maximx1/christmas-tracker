@@ -63,6 +63,7 @@ Rules for turning messy notes into gifts:
 - `hidden_from_recipient`: keep `true` unless told otherwise — it hides the gift from the recipient
   if they have an account linked to their person. Leave `show_as_secret` (default `false`) and
   `secret_hides_cost` (default `true`) alone unless told that the recipient should still see it counted as a "Secret gift".
+- `"private": true` hides a gift from everyone but you (the account that runs the import). Leave it out unless told.
 - Match person names to the existing ones (case doesn't matter; nicknames like "Liz" → "Elizabeth" do).
   Unknown names are created automatically, so be careful with typos.
 - Anything you had to guess: still import it, but start `notes` with `REVIEW:` and say what you assumed.

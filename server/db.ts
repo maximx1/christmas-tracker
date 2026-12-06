@@ -93,6 +93,10 @@ CREATE TABLE api_tokens (
 ALTER TABLE gifts ADD COLUMN show_as_secret INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE gifts ADD COLUMN secret_hides_cost INTEGER NOT NULL DEFAULT 1;
 `,
+  // "Only me": a gift visible only to the user it is private to (NULL = not private).
+  `
+ALTER TABLE gifts ADD COLUMN private_to INTEGER REFERENCES users(id) ON DELETE CASCADE;
+`,
 ];
 
 function migrate(): void {

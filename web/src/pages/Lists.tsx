@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { Link, useLocation } from "wouter";
-import { api, errMsg, fmtMoney, plural } from "../api.ts";
+import { api, errMsg, fmtMoney, plural, sameAsShared } from "../api.ts";
 import { useFetch } from "../hooks.ts";
 import { WarnIcon } from "../components/Icons.tsx";
 
@@ -51,6 +51,11 @@ export function Lists() {
                   </span>
                 )}
               </div>
+              {!sameAsShared(l.totals, l.totals.shared) && (
+                <div className="list-card-shared">
+                  Everyone sees <span className="money">{fmtMoney(l.totals.shared.total)}</span>
+                </div>
+              )}
             </Link>
           ))}
         </div>

@@ -116,6 +116,7 @@ CREATE TABLE gifts (
   hidden_from_recipient INTEGER NOT NULL DEFAULT 1,
   show_as_secret INTEGER NOT NULL DEFAULT 0,      -- (migration 2) hidden gifts only: recipient sees a redacted "Secret gift"
   secret_hides_cost INTEGER NOT NULL DEFAULT 1,   -- (migration 2) ...and its price is hidden from them
+  private_to INTEGER REFERENCES users(id) ON DELETE CASCADE,  -- (migration 3) "Only me": visible only to this user; NULL = not private
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TEXT NOT NULL DEFAULT (...),
   updated_at TEXT NOT NULL DEFAULT (...)
@@ -185,11 +186,27 @@ For a recipient there are three modes (plus "not hidden", `hidden_from_recipient
   (otherwise they'd create something they can't see). On write, if `hidden_from_recipient` is false then
   `show_as_secret = 0` and `secret_hides_cost = 1`.
 - Import duplicate detection only considers gifts the importer sees unredacted (not their own invisible or secret gifts).
+- **Only me** (`private_to`): a gift with `private_to` set exists ONLY for that user. `giftSql(alias, me, uid)` takes the caller's
+  user id too, and `visible` gains `AND (private_to IS NULL OR private_to = uid)`; `forMe`/`secret`/`hidesCost` require
+  `private_to IS NULL`, so the owner sees their private gift unredacted even if they are its recipient and the hidden/secret flags are
+  ignored while private. For everyone else it is a 404 on GET/PATCH/DELETE and contributes nothing to any count, total, no-price
+  count or import duplicate check. API: `private: boolean` on the gift (true only for its owner) and writable on POST/PATCH
+  gifts and import items; on create / PATCH-to-true `private_to` = the caller, `false` clears it. The "own linked person gets
+  `hidden_from_recipient = 0`" rule is unaffected.
 
 Totals (computed over gifts visible to the caller):
 - `count` = SUM(quantity)
 - `total` = SUM(cost_cents * quantity) / 100 over gifts with a known cost (dollars, number); 0 for a secret gift with its price hidden
 - `tbd_count` = number of gift rows with `cost_cents IS NULL`; 0 for a secret gift with its price hidden
+
+**Shared totals ("Everyone sees").** The totals above are the caller's own view. `sharedSql()` (next to `giftSql` in `access.ts`) gives a
+second pair, identical for every member of the list: per gift, the minimum it contributes for ANY member. With
+`linked(g)` = a list member is linked to `g.person_id` on `g.list_id`:
+`shared_visible = private_to IS NULL AND NOT (hidden_from_recipient = 1 AND linked(g) AND show_as_secret = 0)`;
+`shared_count = quantity` when shared_visible, else 0;
+`shared_money = cost_cents * quantity` when shared_visible AND the cost is known AND NOT (hidden_from_recipient = 1 AND linked(g) AND
+show_as_secret = 1 AND secret_hides_cost = 1), else 0. (A gift hidden from a person with no linked account is hidden from nobody, so it counts.)
+Exposed as `shared: {count, total}` on each person, in the list detail `totals`, and in each `/lists` entry's `totals`.
 
 ## HTTP API — all under `/api/v1`, JSON in/out
 
@@ -214,7 +231,7 @@ Validate input; trim strings; cap lengths (names 100, description 200, notes/giv
 | DELETE | `/tokens/:id` | – | `{ok:true}` |
 
 ### Lists
-| GET | `/lists` | – | `[{id, name, year, role, my_person_id, totals:{people, count, total, tbd_count}}]` |
+| GET | `/lists` | – | `[{id, name, year, role, my_person_id, totals:{people, count, total, tbd_count, shared:{count, total}}}]` |
 | POST | `/lists` | `{name, year?}` | `201 list` — creator becomes `owner` |
 | GET | `/lists/:id` | – | **List detail** (below) |
 | PATCH | `/lists/:id` | `{name?, year?}` owner | `list` |
@@ -228,11 +245,12 @@ Validate input; trim strings; cap lengths (names 100, description 200, notes/giv
   "people": [
     {"id": 3, "name": "Ava", "notes": "", "sort_order": 0,
      "linked_user": {"id": 2, "display_name": "Ava"} ,
-     "count": 6, "total": 110.0, "tbd_count": 1}
+     "count": 6, "total": 110.0, "tbd_count": 1, "shared": {"count": 6, "total": 110.0}}
   ],
-  "totals": {"people": 17, "count": 23, "total": 755.0, "tbd_count": 2}
+  "totals": {"people": 17, "count": 23, "total": 755.0, "tbd_count": 2, "shared": {"count": 21, "total": 700.0}}
 }
 ```
+`shared` is what every member sees (the same in every member's response; see "Shared totals" above); `count`/`total`/`tbd_count` are the caller's own view.
 People ordered by `sort_order, name`.
 
 ### Members (owner only, except self-leave)
@@ -253,11 +271,11 @@ Gift object:
 {"id": 9, "person_id": 3, "person_name": "Ava", "description": "Lego kit",
  "cost": 15.0, "line_total": 30.0, "quantity": 2, "status": "bought", "giver": "", "notes": "",
  "hidden_from_recipient": true, "show_as_secret": false, "secret_hides_cost": true,
- "secret": false, "cost_hidden": false, "created_by": {"id": 1, "display_name": "Alex"},
+ "private": false, "secret": false, "cost_hidden": false, "created_by": {"id": 1, "display_name": "Alex"},
  "created_at": "…", "updated_at": "…"}
 ```
 | GET | `/lists/:id/gifts` | query `?person_id=` optional | visible gifts, newest first |
-| POST | `/lists/:id/gifts` | `{person_id` **or** `person_name, description, cost?` (per item)`, quantity?, status?, giver?, notes?, hidden_from_recipient?, show_as_secret?, secret_hides_cost?}` — `person_name` matches case-insensitively and **creates the person if missing** | `201 gift` |
+| POST | `/lists/:id/gifts` | `{person_id` **or** `person_name, description, cost?` (per item)`, quantity?, status?, giver?, notes?, hidden_from_recipient?, show_as_secret?, secret_hides_cost?, private?}` — `person_name` matches case-insensitively and **creates the person if missing** | `201 gift` |
 | GET | `/lists/:id/gifts/:giftId` | – | `gift` |
 | PATCH | `/lists/:id/gifts/:giftId` | any subset of the writable fields (incl. `person_id`) | `gift` |
 | DELETE | `/lists/:id/gifts/:giftId` | – | `{ok:true}` |
@@ -271,7 +289,7 @@ Gift object:
   "gifts": [
     {"person": "Ava", "description": "Lego kit", "cost": 15, "quantity": 1,
      "status": "bought", "giver": "", "notes": "", "hidden_from_recipient": true,
-     "show_as_secret": false, "secret_hides_cost": true}
+     "show_as_secret": false, "secret_hides_cost": true, "private": false}
   ]
 }
 ```
@@ -335,7 +353,9 @@ Format money as `$1,234.50`; `null` → "TBD".
   "New list" form (name defaults to `Christmas <current year>`). If the user has exactly one list,
   still show this page (don't auto-redirect).
 - `/lists/:id` — **the main screen**:
-  - Sticky header: list name, grand totals (`N gifts · $X` and `TBD: n` if any).
+  - Sticky header: list name, grand totals (`N gifts · $X` and `TBD: n` if any), and a muted line "Everyone sees: N gifts · $X"
+    (the shared totals), or "Everyone sees the same totals" when they equal the caller's own. Desktop: stat cards "Your total" and
+    "Everyone sees"; the person panel shows "Everyone sees: …" when it differs; My lists cards show "Everyone sees $X" only when it differs.
   - People as cards/rows: name, count, total. Tap to expand → that person's gifts (description,
     qty if >1, line total with "$X each" when qty > 1, status chip, giver, a small lock label when hidden and the
     person is linked: "Hidden from <name>" / "Secret to <name>" / "Secret to <name> (price shown)").
@@ -344,7 +364,8 @@ Format money as `$1,234.50`; `null` → "TBD".
     (with "+ New person…" option that reveals a name field), description (autofocus), cost (numeric
     keypad `inputmode="decimal"`, blank = TBD; labelled "Item cost", with a "2 × $1.00 = $2.00" hint when qty > 1),
     quantity stepper, status (segmented: planned / bought /
-    wrapped / given; default bought), giver, notes, "Hide from <person> if they have an account"
+    wrapped / given; default bought), giver, notes, first a top-level "Only me — hide this from everyone else on the list" checkbox
+    (default off; when on, the three boxes below are hidden and ignored; private gifts show an "Only you" lock label), then "Hide from <person> if they have an account"
     toggle (default on); when on, a sub-option "Still count it for them as a secret gift" (default off); when that is on,
     a further sub-option "Hide the price too" (default on). Pre-select the person when opened from an expanded person card.
     After save: keep the sheet's person, clear the rest, show a small toast — fast repeated entry.

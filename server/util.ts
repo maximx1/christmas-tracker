@@ -91,6 +91,8 @@ export interface GiftFields {
   hidden_from_recipient?: boolean;
   show_as_secret?: boolean;
   secret_hides_cost?: boolean;
+  /** "Only me": the gift is visible only to the caller (the server stores the caller's id) */
+  private?: boolean;
 }
 
 /** Validates the writable gift fields that are present in `src`. */
@@ -124,7 +126,7 @@ export function parseGiftFields(
       if (s !== undefined) out[key] = s;
     }
   }
-  for (const key of ["hidden_from_recipient", "show_as_secret", "secret_hides_cost"] as const) {
+  for (const key of ["hidden_from_recipient", "show_as_secret", "secret_hides_cost", "private"] as const) {
     if (has(src, key)) {
       const b = src[key];
       if (typeof b === "boolean") out[key] = b;

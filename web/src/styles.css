@@ -269,6 +269,19 @@ button {
   font-size: 0.95rem;
   font-variant-numeric: tabular-nums;
 }
+.list-card-shared {
+  margin-top: 2px;
+  color: var(--ink-muted);
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+.list-card-shared .money {
+  font-weight: 600;
+}
+.shared-line {
+  margin-top: 0;
+  font-size: 0.82rem;
+}
 .new-list {
   margin-top: 20px;
 }
@@ -1107,7 +1120,7 @@ button.gift:active {
 
   .dl-stats {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: 14px;
     margin-bottom: 20px;
   }
@@ -1139,6 +1152,11 @@ button.gift:active {
   .stat-money {
     color: var(--gold-ink);
     font-size: 1.9rem;
+  }
+  .stat-sub {
+    color: var(--ink-muted);
+    font-size: 0.8rem;
+    font-variant-numeric: tabular-nums;
   }
   .stat-warn {
     background: var(--warn-soft);
@@ -1252,6 +1270,13 @@ button.gift:active {
   }
   .dl-person-main .summary {
     font-size: 0.95rem;
+  }
+  .dl-shared {
+    margin: 2px 0 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .dl-shared .money {
+    font-weight: 600;
   }
   .dl-linked {
     display: flex;
@@ -1392,6 +1417,18 @@ button.gift:active {
 
 /* Small desktops: the right panel is too narrow for notes; they are still in the edit dialog. */
 @media (min-width: 1024px) and (max-width: 1199px) {
+  .dl-stats {
+    gap: 10px;
+  }
+  .stat {
+    padding: 10px 12px;
+  }
+  .stat-money {
+    font-size: 1.45rem;
+  }
+  .stat-value {
+    font-size: 1.3rem;
+  }
   .col-notes,
   .cell-notes {
     display: none;
