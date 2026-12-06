@@ -1,5 +1,6 @@
 import { useRef, useState, type FormEvent } from "react";
 import { api, errMsg, fmtMoney, STATUSES, type Gift, type GiftStatus, type Person } from "../api.ts";
+import { joinNames, PersonChips } from "./PersonChips.tsx";
 import { Sheet } from "./Sheet.tsx";
 import { useToast } from "./Toast.tsx";
 import { TrashIcon, WarnIcon } from "./Icons.tsx";
@@ -50,10 +51,17 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
   const [hidePrice, setHidePrice] = useState(gift?.secret_hides_cost ?? true);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // "Also give to" (add mode) / "Copy to…" (edit mode): other people to give a copy of this gift to
+  const [alsoIds, setAlsoIds] = useState<number[]>([]);
+  // Collapsed by default so a long list of people doesn't push the form down; stays open once used.
+  const [showAlso, setShowAlso] = useState(false);
+  const [copyOpen, setCopyOpen] = useState(false);
 
   const selected = people.find((p) => String(p.id) === personId);
   const isMe = selected != null && selected.id === myPersonId;
   const costNum = parseCost(cost);
+  // everyone but the person it's for (all of them while "+ New person…" is selected)
+  const others = people.filter((p) => (gift ? p.id !== gift.person_id : String(p.id) !== personId));
   const hideName = selected?.name ?? (personId === NEW && newName.trim() ? newName.trim() : "them");
 
   async function submit(e: FormEvent) {
@@ -89,7 +97,22 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
         onClose();
       } else {
         const saved = await api.createGift(listId, body);
-        toast(`Added ${saved.description} for ${saved.person_name}`);
+        const alsoPeople = others.filter((p) => alsoIds.includes(p.id));
+        let copyErr: string | null = null;
+        if (alsoPeople.length > 0) {
+          try {
+            await api.copyGift(listId, saved.id, alsoPeople.map((p) => p.id));
+          } catch (e3) {
+            copyErr = errMsg(e3);
+          }
+        }
+        if (copyErr === null) {
+          toast(`Added ${saved.description} for ${joinNames([saved.person_name, ...alsoPeople.map((p) => p.name)])}`);
+        } else {
+          toast(`Added ${saved.description} for ${saved.person_name}`);
+          setErr(`Added for ${saved.person_name}, but copying to ${joinNames(alsoPeople.map((p) => p.name))} failed: ${copyErr}`);
+        }
+        setAlsoIds([]);
         // Keep the person, clear everything else.
         setPersonId(String(saved.person_id));
         setNewName("");
@@ -109,6 +132,21 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
     } catch (e2) {
       setErr(errMsg(e2));
     } finally {
+      setBusy(false);
+    }
+  }
+
+  async function copy() {
+    if (!gift || busy || alsoIds.length === 0) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const copies = await api.copyGift(listId, gift.id, alsoIds);
+      await onSaved(gift);
+      toast(`Copied to ${joinNames(copies.map((g) => g.person_name))}`);
+      onClose();
+    } catch (e) {
+      setErr(errMsg(e));
       setBusy(false);
     }
   }
@@ -143,6 +181,17 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
             {!editing && <option value={NEW}>+ New person…</option>}
           </select>
         </label>
+        {!editing && others.length > 0 && !showAlso && (
+          <button type="button" className="link-btn" onClick={() => setShowAlso(true)}>
+            + Also give this to others…
+          </button>
+        )}
+        {!editing && others.length > 0 && showAlso && (
+          <div className="field">
+            <span>Also give to:</span>
+            <PersonChips people={others} selected={alsoIds} onChange={setAlsoIds} label="Also give to" />
+          </div>
+        )}
         {personId === NEW && (
           <label className="field">
             <span>New person's name</span>
@@ -303,10 +352,31 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
           </p>
         )}
 
+        {editing && copyOpen && others.length > 0 && (
+          <div className="field copy-panel">
+            <span>Copy to:</span>
+            <PersonChips people={others} selected={alsoIds} onChange={setAlsoIds} label="Copy to" />
+            <button type="button" className="btn btn-primary" onClick={() => void copy()} disabled={busy || alsoIds.length === 0}>
+              {alsoIds.length === 0 ? "Copy" : `Copy to ${alsoIds.length} ${alsoIds.length === 1 ? "person" : "people"}`}
+            </button>
+          </div>
+        )}
+
         <div className="sheet-actions">
           {editing && (
             <button type="button" className="btn btn-danger" onClick={() => void remove()} disabled={busy} aria-label="Delete gift">
               <TrashIcon />
+            </button>
+          )}
+          {editing && others.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-expanded={copyOpen}
+              onClick={() => setCopyOpen((o) => !o)}
+              disabled={busy}
+            >
+              Copy to…
             </button>
           )}
           <button type="submit" className="btn btn-primary grow" disabled={busy}>

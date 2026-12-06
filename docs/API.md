@@ -192,6 +192,18 @@ Writable fields: `person_id`/`person_name` (create only; `person_id` also on PAT
 `show_as_secret` (default `false`), `secret_hides_cost` (default `true`), `private` (default `false`; "Only me", see above).
 `line_total`, `secret` and `cost_hidden` are read-only.
 
+**Copy a gift to other people** (editor+): "I got each of the 3 kids a Gameboy": enter it once, then
+`POST /lists/:id/gifts/:giftId/copy` with `{"person_ids": [3, 5]}` (1 to 50 ids; duplicates are ignored). Each new gift copies the
+source's `description`, `cost` (per item), `quantity`, `status`, `giver`, `notes`, `hidden_from_recipient`, `show_as_secret`,
+`secret_hides_cost` and `private` (a private source makes private copies), is created by you, and goes through the same rules as
+`POST /gifts` (a copy for your own linked person is never hidden from you). The source's own person is skipped. All in one
+transaction. Returns `201 {"gifts": [...]}` (the new gifts, in `person_ids` order). `404` if you can't see or edit the source
+gift (including a secret gift for you); `400` (nothing written) if any id is not a person on this list (the response has `bad_person_ids`).
+
+```sh
+curl -s "${H[@]}" -X POST $BASE_URL/api/v1/lists/1/gifts/9/copy -d '{"person_ids":[3,5]}'
+```
+
 ### Bulk import (editor+): for LLM bots and spreadsheets
 
 `POST /lists/:id/import`. **Always run with `"dry_run": true` first**, check the response, then send the same body

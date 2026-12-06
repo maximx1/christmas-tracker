@@ -287,6 +287,103 @@ assert.equal(mine.hidden_from_recipient, false);
   await call(A.token, "POST", `${P}/gifts`, { person_id: pcal.id, description: "bad", private: "yes" }, 400);
 }
 
+// copy a gift to other people
+{
+  const S = (await call(A.token, "POST", "/lists", { name: "Copy" }, 201)).json;
+  const P = `/lists/${S.id}`;
+  const mk = async (name: string) => (await call(A.token, "POST", `${P}/people`, { name }, 201)).json;
+  const [rosie, teddy, ginny, kid] = [await mk("Rosie"), await mk("Teddy"), await mk("Ginny"), await mk("Kid")];
+  const other = (await call(A.token, "POST", "/lists", { name: "Elsewhere" }, 201)).json;
+  const foreign = (await call(A.token, "POST", `/lists/${other.id}/people`, { name: "Zed" }, 201)).json;
+  await call(A.token, "POST", `${P}/members`, { username: B.username, role: "editor", person_id: kid.id }, 201);
+  await call(A.token, "POST", `${P}/members`, { username: C.username, role: "viewer" }, 201);
+  const src = (await call(A.token, "POST", `${P}/gifts`, { person_id: rosie.id, description: "Gameboy", cost: 59.99, quantity: 2, status: "wrapped", giver: "Santa", notes: "n", show_as_secret: true, secret_hides_cost: false }, 201)).json;
+  const count = async () => (await call(A.token, "GET", `${P}/gifts`, undefined, 200)).json.length;
+  const copyTo = (who: { token: string }, id: number, ids: unknown, want?: number) => call(who.token, "POST", `${P}/gifts/${id}/copy`, { person_ids: ids }, want);
+
+  // copy to two people (the source's own person in the list is ignored; duplicates collapse)
+  const r = (await copyTo(A, src.id, [teddy.id, rosie.id, ginny.id, teddy.id], 201)).json;
+  assert.equal(r.gifts.length, 2);
+  assert.deepEqual(r.gifts.map((g: any) => g.person_id), [teddy.id, ginny.id]);
+  for (const g of r.gifts) {
+    assert.notEqual(g.id, src.id);
+    for (const k of ["description", "cost", "line_total", "quantity", "status", "giver", "notes", "hidden_from_recipient", "show_as_secret", "secret_hides_cost", "private"]) {
+      assert.deepEqual(g[k], src[k], k);
+    }
+    assert.equal(g.created_by.id, A.id);
+    assert.deepEqual((await call(A.token, "GET", `${P}/gifts/${g.id}`, undefined, 200)).json, g);
+  }
+  assert.equal(r.gifts[0].line_total, 119.98);
+  assert.equal(await count(), 3);
+  const people = (await call(A.token, "GET", `${P}/people`, undefined, 200)).json;
+  for (const [id, n] of [[rosie.id, 2], [teddy.id, 2], [ginny.id, 2]]) assert.equal(people.find((x: any) => x.id === id).count, n);
+  assert.equal(people.find((x: any) => x.id === teddy.id).total, 119.98);
+  assert.deepEqual(tot((await call(A.token, "GET", P, undefined, 200)).json.totals), { people: 4, count: 6, total: 359.94, tbd_count: 0 });
+  // an unknown cost stays unknown
+  const tbd = (await call(A.token, "POST", `${P}/gifts`, { person_id: rosie.id, description: "TBD thing" }, 201)).json;
+  assert.equal((await copyTo(A, tbd.id, [ginny.id], 201)).json.gifts[0].cost, null);
+  // only the source person: nothing to do
+  assert.deepEqual((await copyTo(A, src.id, [rosie.id], 201)).json, { gifts: [] });
+
+  // a copy for somebody else keeps its secrecy flags (A has no linked person here, so Kid, who is B, just gets a hidden/secret gift)
+  assert.equal(src.hidden_from_recipient, true);
+  const forKid = (await copyTo(A, src.id, [kid.id], 201)).json.gifts[0];
+  assert.deepEqual([forKid.hidden_from_recipient, forKid.show_as_secret, forKid.secret_hides_cost], [true, true, false]);
+  assert.equal((await call(B.token, "GET", `${P}/gifts/${forKid.id}`, undefined, 200)).json.secret, true);
+  const hid = (await call(A.token, "POST", `${P}/gifts`, { person_id: rosie.id, description: "Hidden", cost: 1 }, 201)).json;
+  const hc = (await copyTo(A, hid.id, [kid.id, teddy.id], 201)).json.gifts;
+  assert.deepEqual(hc.map((g: any) => g.hidden_from_recipient), [true, true]);
+  await call(B.token, "GET", `${P}/gifts/${hc[0].id}`, undefined, 404);
+  // the caller's own linked person never gets a gift hidden from them: B copying to Kid (B's own person) forces it visible and resets the secrecy flags
+  const own = (await copyTo(B, src.id, [kid.id, teddy.id], 201)).json.gifts;
+  assert.deepEqual(own.map((g: any) => g.person_id), [kid.id, teddy.id]);
+  assert.deepEqual([own[0].hidden_from_recipient, own[0].show_as_secret, own[0].secret_hides_cost], [false, false, true]);
+  assert.equal(own[0].secret, false);
+  assert.deepEqual([own[1].hidden_from_recipient, own[1].show_as_secret, own[1].secret_hides_cost], [true, true, false]);
+  assert.equal((await call(B.token, "GET", `${P}/gifts/${own[0].id}`, undefined, 200)).json.description, "Gameboy");
+  assert.equal(own[0].created_by.id, B.id);
+
+  // a private source makes private copies, invisible to others
+  const priv = (await call(B.token, "POST", `${P}/gifts`, { person_id: rosie.id, description: "Private Switch", cost: 10, private: true }, 201)).json;
+  const pc = (await copyTo(B, priv.id, [teddy.id, ginny.id], 201)).json.gifts;
+  assert.ok(pc.every((g: any) => g.private === true));
+  for (const g of pc) {
+    await call(A.token, "GET", `${P}/gifts/${g.id}`, undefined, 404);
+    await call(C.token, "GET", `${P}/gifts/${g.id}`, undefined, 404);
+  }
+  assert.ok(!JSON.stringify((await call(A.token, "GET", `${P}/gifts`, undefined, 200)).json).includes("Private Switch"));
+  await copyTo(A, priv.id, [teddy.id], 404); // A can't see it
+
+  // validation: nothing is written
+  const before = await count();
+  const badId = (await copyTo(A, src.id, [teddy.id, foreign.id, 999999], 400)).json;
+  assert.deepEqual(badId.bad_person_ids, [foreign.id, 999999]);
+  assert.match(badId.error, new RegExp(String(foreign.id)));
+  await copyTo(A, src.id, [], 400);
+  await copyTo(A, src.id, "3", 400);
+  await copyTo(A, src.id, [teddy.id, "x"], 400);
+  await copyTo(A, src.id, Array.from({ length: 51 }, (_, i) => i + 1), 400);
+  await call(A.token, "POST", `${P}/gifts/${src.id}/copy`, {}, 400);
+  assert.equal(await count(), before);
+
+  // roles: viewers can't copy; a secret gift can't be copied by its recipient; unknown gift = 404
+  await copyTo(C, src.id, [teddy.id], 403);
+  const sec = (await call(A.token, "POST", `${P}/gifts`, { person_id: kid.id, description: "Kid secret", cost: 5, show_as_secret: true }, 201)).json;
+  assert.equal((await call(B.token, "GET", `${P}/gifts/${sec.id}`, undefined, 200)).json.secret, true);
+  await copyTo(B, sec.id, [teddy.id], 404);
+  await copyTo(A, 999999, [teddy.id], 404);
+  await call(D.token, "POST", `${P}/gifts/${src.id}/copy`, { person_ids: [teddy.id] }, 404);
+  assert.equal((await call(A.token, "GET", `${P}/gifts`, undefined, 200)).json.filter((g: any) => g.description === "Kid secret").length, 1);
+
+  // API tokens: read-only can't copy; a token scoped to another list can't either
+  const roTok = (await call(A.token, "POST", "/tokens", { name: "ro-copy", read_only: true }, 201)).json;
+  assert.equal((await copyTo({ token: roTok.token }, src.id, [teddy.id], 403)).json.error, "token is read-only");
+  const otherTok = (await call(A.token, "POST", "/tokens", { name: "other", list_id: other.id }, 201)).json;
+  await copyTo({ token: otherTok.token }, src.id, [teddy.id], 404);
+  const okTok = (await call(A.token, "POST", "/tokens", { name: "this", list_id: S.id }, 201)).json;
+  assert.equal((await copyTo({ token: okTok.token }, tbd.id, [teddy.id], 201)).json.gifts.length, 1);
+}
+
 // roles and non-members
 await call(C.token, "POST", `${L}/gifts`, { person_id: bea.id, description: "nope" }, 403);
 await call(B.token, "PATCH", L, { name: "x" }, 403);

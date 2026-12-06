@@ -232,6 +232,9 @@ export const api = {
   getGift: (id: number, giftId: number) => get<Gift>(`/lists/${id}/gifts/${giftId}`),
   updateGift: (id: number, giftId: number, b: GiftInput) => patch<Gift>(`/lists/${id}/gifts/${giftId}`, b),
   deleteGift: (id: number, giftId: number) => del<{ ok: true }>(`/lists/${id}/gifts/${giftId}`),
+  /** Copies a gift (all its fields) to other people on the list; returns the new gifts. */
+  copyGift: (id: number, giftId: number, personIds: number[]) =>
+    post<{ gifts: Gift[] }>(`/lists/${id}/gifts/${giftId}/copy`, { person_ids: personIds }).then((r) => r.gifts),
 
   // bulk import (used by bots; typed for completeness)
   importData: (

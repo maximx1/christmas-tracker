@@ -526,6 +526,30 @@ button {
   background: var(--seg-on);
   color: var(--on-evergreen);
 }
+/* Person picker: toggle pills that wrap onto as many lines as needed. */
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+.chip[aria-pressed="true"] {
+  background: var(--seg-on);
+  border-color: var(--seg-on);
+  color: var(--on-evergreen);
+}
+.copy-panel {
+  gap: 8px;
+}
 .check {
   display: flex;
   align-items: center;
@@ -1433,4 +1457,23 @@ button.gift:active {
   .cell-notes {
     display: none;
   }
+}
+
+/* A quiet text button, e.g. "+ Also give this to others…" in the gift sheet. */
+.link-btn {
+  align-self: flex-start;
+  min-height: 36px;
+  margin: -4px 0 12px;
+  padding: 0;
+  background: none;
+  border: 0;
+  color: var(--cranberry);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.link-btn:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }

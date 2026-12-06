@@ -279,6 +279,14 @@ Gift object:
 | GET | `/lists/:id/gifts/:giftId` | – | `gift` |
 | PATCH | `/lists/:id/gifts/:giftId` | any subset of the writable fields (incl. `person_id`) | `gift` |
 | DELETE | `/lists/:id/gifts/:giftId` | – | `{ok:true}` |
+| POST | `/lists/:id/gifts/:giftId/copy` | `{person_ids: [3, 5]}` (1–50 ids) | `201 {gifts: [gift]}` |
+
+**Copy** gives one gift to several people ("a Gameboy for each kid"). The source must be one the caller may edit (visible and not a
+redacted secret), else 404. Every id must be a person on the list, else 400 with `bad_person_ids` and nothing written; duplicate ids
+collapse and the source's own person is skipped. Each copy takes the source's description, cost (per item), quantity, status, giver,
+notes, `hidden_from_recipient`, `show_as_secret`, `secret_hides_cost` and `private` (private source → private copies owned by the
+caller), with `created_by` = caller, through the same create helper as `POST /gifts` (so the "own linked person gets
+`hidden_from_recipient = 0`" and secrecy-reset rules apply per copy). One transaction; the response has the gifts as the caller sees them.
 
 ### Bulk import (editor+) — used by LLM bots
 `POST /lists/:id/import`
@@ -368,7 +376,10 @@ Format money as `$1,234.50`; `null` → "TBD".
     (default off; when on, the three boxes below are hidden and ignored; private gifts show an "Only you" lock label), then "Hide from <person> if they have an account"
     toggle (default on); when on, a sub-option "Still count it for them as a secret gift" (default off); when that is on,
     a further sub-option "Hide the price too" (default on). Pre-select the person when opened from an expanded person card.
-    After save: keep the sheet's person, clear the rest, show a small toast — fast repeated entry.
+    Below "For", an "Also give to:" row of toggle chips (every other person; none selected; hidden when there is nobody else) makes the
+    save also copy the gift to those people (create, then the copy endpoint); toast "Added Gameboy for Rosie, Teddy and Ginny".
+    The edit sheet has a "Copy to…" button next to Delete that reveals the same chips and a confirm button (toast "Copied to Rosie and Teddy").
+    After save: keep the sheet's person, clear the rest (chips included), show a small toast — fast repeated entry.
   - "Add person" (editor+) inline at the bottom of the people list.
   - Link to settings (owner) via a gear icon.
   - Viewer role: no add/edit controls.

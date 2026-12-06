@@ -105,6 +105,7 @@ curl -s -H "Authorization: Bearer $TOKEN" "$BASE_URL/api/v1/lists/$LIST_ID"
 - Add one gift: `POST /api/v1/lists/$LIST_ID/gifts` with `{"person_name":"Ava","description":"Slime","cost":5}`
 - Fix a gift: `GET /api/v1/lists/$LIST_ID/gifts?person_id=…` to find its `id`, then
   `PATCH /api/v1/lists/$LIST_ID/gifts/$GIFT_ID` with only the fields to change.
+- Same gift for several people: add it once, then `POST /api/v1/lists/$LIST_ID/gifts/$GIFT_ID/copy` with `{"person_ids":[3,5]}`.
 - Delete: `DELETE /api/v1/lists/$LIST_ID/gifts/$GIFT_ID` — only when the human clearly asked.
 
 Note: you only see what the token's owner can see. If they are linked to a person on the list,
