@@ -54,7 +54,8 @@ If you were handed a ready file (e.g. `import/christmas-2026.json`), use it as-i
 
 Rules for turning messy notes into gifts:
 - **One gift line per recipient.** "Lego kits for both kids, $15 each" → two lines, `cost: 15` each.
-- `cost` is the **total for that line in dollars** (number). Unknown → `null` (shows as TBD).
+- `cost` is the **total for that line in dollars** (number). Unknown → `null` (the app flags it as
+  "No price" until someone fills it in). Free / handmade with no cost → `0`.
   "2 books $10" → `quantity: 2, cost: 10`. "2 books $10 each" → `quantity: 2, cost: 20`.
 - `quantity` counts items toward the gift count (default 1).
 - `status`: `planned` (not bought yet / idea), `bought` (default), `wrapped`, `given`.

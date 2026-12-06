@@ -4,7 +4,7 @@ import { api, canEdit, errMsg, fmtMoney, plural, type Gift, type ListDetail, typ
 import { useFetch } from "../hooks.ts";
 import { useToast } from "../components/Toast.tsx";
 import { GiftSheet } from "../components/GiftSheet.tsx";
-import { BackIcon, ChevronIcon, GearIcon, LockIcon, PlusIcon } from "../components/Icons.tsx";
+import { BackIcon, ChevronIcon, GearIcon, LockIcon, PlusIcon, WarnIcon } from "../components/Icons.tsx";
 
 type SheetState = { mode: "add"; personId: number | null } | { mode: "edit"; gift: Gift } | null;
 
@@ -139,7 +139,14 @@ function Summary({ list }: { list: ListDetail }) {
   return (
     <p className="summary">
       {plural(t.count, "gift")} · <span className="money">{fmtMoney(t.total)}</span>
-      {t.tbd_count > 0 && <> · <span className="tbd">TBD: {t.tbd_count}</span></>}
+      {t.tbd_count > 0 && (
+        <>
+          {" "}
+          <span className="warn" title="Gifts with no price yet">
+            <WarnIcon size={13} /> {t.tbd_count} without a price
+          </span>
+        </>
+      )}
     </p>
   );
 }
@@ -166,7 +173,11 @@ function PersonCard({ person: p, gifts, isMe, expanded, editable, onToggle, onAd
         <span className="person-meta">
           <span className="count">{p.count}</span>
           <span className="money">{fmtMoney(p.total)}</span>
-          {p.tbd_count > 0 && <span className="tbd">+{p.tbd_count} TBD</span>}
+          {p.tbd_count > 0 && (
+            <span className="warn" title={`${p.tbd_count} with no price yet`}>
+              <WarnIcon size={12} /> {p.tbd_count}
+            </span>
+          )}
         </span>
         <ChevronIcon className="chev" />
       </button>
@@ -203,7 +214,13 @@ function GiftRow({ gift: g, person, editable, onEdit }: { gift: Gift; person: Pe
           {g.description}
           {g.quantity > 1 && <span className="qty"> ×{g.quantity}</span>}
         </span>
-        <span className={`money ${g.cost == null ? "tbd" : ""}`}>{fmtMoney(g.cost)}</span>
+        {g.cost == null ? (
+          <span className="warn" title="Price unknown — add it when you know it (0 if it was free)">
+            <WarnIcon size={13} /> No price
+          </span>
+        ) : (
+          <span className="money">{fmtMoney(g.cost)}</span>
+        )}
       </div>
       <div className="gift-sub">
         <span className={`chip status-${g.status}`}>{g.status}</span>

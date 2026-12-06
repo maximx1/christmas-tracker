@@ -10,21 +10,25 @@ Who got what, and how much it cost. Mobile-first, one Node process, one SQLite f
 - API tokens for bots / LLMs, with optional read-only and single-list scope
 - It snows. Sometimes.
 
-## Install on a server (Docker Compose)
+## Install on a server (Docker Compose, behind nginx)
 
-**Back up first** if a copy is already running: `deploy/backup.sh /var/backups/christmas-tracker`.
+**Back up first** if a copy is already running: `deploy/backup.sh`.
 
 ```bash
 cp .env.docker.example .env
 ```
 
 ```bash
+mkdir -p data
+```
+
+```bash
 docker compose up -d --build
 ```
 
-The database lives in the `data` volume. Settings, HTTPS, accounts, nightly backups, updating and
-restoring are all in [docs/deploy.md](docs/deploy.md). Never run `docker compose down -v`: it deletes
-the database.
+Set `APP_UID`/`APP_GID` in `.env` first (`id -u`, `id -g`). The database is `./data/christmas.db`
+next to `compose.yaml`; the app listens on `127.0.0.1:3000` for nginx and restarts on its own.
+The nginx site, accounts, nightly backups, updating and restoring are in [docs/deploy.md](docs/deploy.md).
 
 ## Run it locally
 

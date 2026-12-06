@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { api, errMsg, STATUSES, type Gift, type GiftStatus, type Person } from "../api.ts";
 import { Sheet } from "./Sheet.tsx";
 import { useToast } from "./Toast.tsx";
-import { TrashIcon } from "./Icons.tsx";
+import { TrashIcon, WarnIcon } from "./Icons.tsx";
 
 const NEW = "__new__";
 
@@ -59,7 +59,7 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
     const desc = description.trim();
     if (!desc) return setErr("What is the gift?");
     const costNum = parseCost(cost);
-    if (costNum === undefined) return setErr("Cost must be a number (or leave blank for TBD).");
+    if (costNum === undefined) return setErr("Cost must be a number (0 if free, or leave blank if unknown).");
     if (personId === "") return setErr("Pick who it's for.");
     if (personId === NEW && !newName.trim()) return setErr("Enter the new person's name.");
 
@@ -170,7 +170,7 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
               <input
                 className="input"
                 inputMode="decimal"
-                placeholder="TBD"
+                placeholder="unknown"
                 value={cost}
                 onChange={(e) => setCost(e.target.value)}
                 autoComplete="off"
@@ -201,6 +201,12 @@ export function GiftSheet({ listId, people, myPersonId, gift, defaultPersonId, o
             </div>
           </div>
         </div>
+        {cost.trim() === "" && (
+          <p className="field-warn">
+            <WarnIcon size={15} />
+            <span>No price yet — it'll be flagged until you add one. If it was free, enter 0.</span>
+          </p>
+        )}
 
         <div className="field">
           <span>Status</span>

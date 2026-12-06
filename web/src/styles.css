@@ -15,6 +15,8 @@
   --gold-ink: #8a6a2b;
   --gold: #c9a54e;
   --gold-soft: #f4ecd8;
+  --warn-ink: #8a4b12;
+  --warn-soft: #fbeedb;
   --silver: #9aa3ab;
   --snowflake: rgba(154, 170, 186, 0.55);
   --on-evergreen: #f6f1e7;
@@ -45,6 +47,8 @@
     --gold-ink: #d6b469;
     --gold: #b8954a;
     --gold-soft: #332c1c;
+    --warn-ink: #e8a860;
+    --warn-soft: #3b2a17;
     --silver: #8b949c;
     --snowflake: rgba(255, 255, 255, 0.75);
     --on-evergreen: #ece6da;
@@ -886,4 +890,35 @@ button.gift:active {
     animation: none;
     transition: none;
   }
+}
+
+/* Unknown price: a gift with no cost yet (null). $0 means free and is not flagged. */
+.warn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: var(--warn-soft);
+  color: var(--warn-ink);
+  font-weight: 600;
+  font-size: 0.8rem;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.summary .warn {
+  font-size: 0.85rem;
+}
+.field-warn {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: -4px 0 12px;
+  color: var(--warn-ink);
+  font-size: 0.85rem;
+  line-height: 1.35;
+}
+.field-warn svg {
+  flex: none;
+  margin-top: 1px;
 }
